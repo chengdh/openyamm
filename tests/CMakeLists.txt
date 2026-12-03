@@ -6,6 +6,7 @@ add_executable(openyamm_unit_tests
     AssetPackIndexTests.cpp
     UpdaterTests.cpp
     SettingsFileTests.cpp
+    GamepadInputTests.cpp
     ItemSearchTests.cpp
     ItemSetNameTests.cpp
     ItemVisualTests.cpp

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/app/GamepadInput.h"
 #include "game/app/GameSettings.h"
 #include "game/app/MobileJumpDoubleTapGesture.h"
 #include "game/gameplay/GameplayInputFrame.h"
@@ -43,6 +44,14 @@ public:
     // window opened with no click in the last ClickOpenedWindowNanoseconds is not guarded.
     void guardClicksAfterWindowOpened();
 
+    // The screen the gameplay HUD is showing, as GameplayHudScreenState. The pad's focus belongs to one screen:
+    // when another one opens, the controls of the first must not be walked or clicked behind it.
+    void setHudScreenState(int state);
+
+    // A menu screen (the pause menu, its settings pages) is on top. Such a screen keeps its own keyboard focus
+    // list rather than the gameplay HUD's rectangles, so the pad hands it arrows and Return instead of a pointer.
+    void setMenuScreenActive(bool active);
+
     static constexpr uint64_t WindowClickGuardNanoseconds = 250'000'000ULL;
     static constexpr uint64_t ClickOpenedWindowNanoseconds = 500'000'000ULL;
 
@@ -81,6 +90,37 @@ private:
     };
 
     GameplayInputFrame m_frame = {};
+    GamepadInput m_gamepadInput;
+    uint64_t m_lastGamepadFrameTickNanoseconds = 0;
+    uint64_t m_gamepadCursorVisibleUntilNanoseconds = 0;
+    uint64_t m_gamepadCursorNextRepeatNanoseconds = 0;
+    bool m_gamepadCursorPublished = false;
+    bool m_previousGamepadEscapeHeld = false;
+    // Where the pad left the pointer. Android has no mouse to ask, and SDL_WarpMouseInWindow cannot be trusted to
+    // report it back (SDL_PerformWarpMouseInWindow returns early without a window), so the engine keeps the
+    // pointer itself and hands it to the frame every frame.
+    float m_gamepadCursorX = 0.0f;
+    float m_gamepadCursorY = 0.0f;
+    bool m_gamepadCursorPlaced = false;
+    int m_gamepadCursorStepMask = 0;
+    // A press that arrived before the screen had drawn its controls: kept for a moment so it is not lost.
+    int m_gamepadPendingFocusStepMask = 0;
+    uint64_t m_gamepadPendingFocusStepUntil = 0;
+    // The pad's A is a tap, not a held button: two frames down, then up.
+    int m_gamepadClickPulseFrames = 0;
+    bool m_gamepadPreviousCursorLeft = false;
+    int m_hudScreenState = 0;
+    bool m_menuScreenActive = false;
+    // The pad's A press while a menu screen is up becomes Return; it must press once, not once a frame.
+    bool m_previousMenuAcceptHeld = false;
+    // Buttons held across a screen change: they stay spent until released. A press that opened a screen must not
+    // also act inside it, and a press that closed one must not act in the play behind it. Two lists because the
+    // same press is diverted differently on either side of the change.
+    std::array<bool, GamepadButtonCount> m_gamepadSpentInPlay = {};
+    std::array<bool, GamepadButtonCount> m_gamepadSpentInCursor = {};
+    bool m_gamepadCursorWasActive = false;
+    // A finger on the screen moves the pointer too; it wins over the pad for that frame.
+    bool m_mobilePointerFromTouch = false;
     std::optional<std::array<float, 2>> m_mobilePointerPosition;
     std::string m_pendingTextInput;
     std::array<uint16_t, SDL_SCANCODE_COUNT> m_pendingKeyboardPressCounts = {};

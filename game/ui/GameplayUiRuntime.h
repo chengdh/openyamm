@@ -236,6 +236,16 @@ public:
         int &width,
         int &height,
         Engine::AssetScaleTier *pLoadedTier = nullptr);
+    // A HUD bitmap's decoded pixels, kept once per texture. The decoders only cache the file's bytes and decode the
+    // image on every call, so asking one question per sample of an item's art (thousands of them) re-decoded the
+    // whole icon thousands of times - the stall a shop's stock showed the first time it was drawn.
+    struct HudBitmapPixels
+    {
+        std::vector<uint8_t> pixels;
+        int width = 0;
+        int height = 0;
+    };
+    const HudBitmapPixels *cachedHudBitmapPixels(const std::string &textureName, bool itemIconTransparency);
     void clearHudLayoutRuntimeHeightOverrides();
     void setHudLayoutRuntimeWidthOverride(const std::string &layoutId, float width);
     void setHudLayoutRuntimeHeightOverride(const std::string &layoutId, float height);
@@ -542,6 +552,8 @@ private:
     std::unordered_map<std::string, float> m_hudLayoutRuntimeWidthOverrides;
     std::unordered_map<std::string, float> m_hudLayoutRuntimeHeightOverrides;
     std::vector<GameplayRenderedInspectableHudItem> m_renderedInspectableHudItems;
+    std::unordered_map<std::string, std::optional<HudBitmapPixels>> m_hudBitmapPixelCache;
+    size_t m_hudBitmapPixelCacheBytes = 0;
     GameplayHudScreenState m_renderedInspectableHudScreenState = GameplayHudScreenState::Gameplay;
     std::string m_townPortalDestinationsMapFileName;
     std::vector<GameplayTownPortalContinent> m_townPortalContinents;

@@ -593,14 +593,14 @@ void GameplayCraftingBenchInputController::handleInput(GameplayScreenRuntime &co
         const std::optional<Rect> grid =
             context.resolveHudLayoutElement("CraftingBenchMaterialGrid", input.screenWidth, input.screenHeight, 0, 0);
 
-        if (list && context.isPointerInsideResolvedElement(*list, input.pointerX, input.pointerY))
+        if (list && context.isPointerInsideResolvedRegion(*list, input.pointerX, input.pointerY))
         {
             state.listScrollOffset = std::clamp(
                 state.listScrollOffset - input.mouseWheelDelta * GameplayAlchemyBenchView::RecipeRowHeight * 3,
                 0.0f,
                 GameplayCraftingBenchView::maximumListScroll(*model, *list));
         }
-        else if (grid && context.isPointerInsideResolvedElement(*grid, input.pointerX, input.pointerY))
+        else if (grid && context.isPointerInsideResolvedRegion(*grid, input.pointerX, input.pointerY))
         {
             const size_t maximumRow = GameplayCraftingBenchView::maximumMaterialScrollRow(*model, *grid);
             const size_t row = std::min(state.materialScrollRow, maximumRow);

@@ -4864,6 +4864,14 @@ bool GameplayScreenRuntime::isPointerInsideResolvedElement(
     return GameplayHudCommon::isPointerInsideResolvedElement(resolved, pointerX, pointerY);
 }
 
+bool GameplayScreenRuntime::isPointerInsideResolvedRegion(
+    const ResolvedHudLayoutElement &resolved,
+    float pointerX,
+    float pointerY) const
+{
+    return GameplayHudCommon::isPointerInsideResolvedRegion(resolved, pointerX, pointerY);
+}
+
 const std::string *GameplayScreenRuntime::resolveInteractiveAssetName(
     const HudLayoutElement &layout,
     const ResolvedHudLayoutElement &resolved,

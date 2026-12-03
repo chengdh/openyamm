@@ -67,6 +67,9 @@ class MenuDesignScreen : public MenuScreenBase
     bool keyPressed(SDL_Scancode key) const;
     bool focused(const std::string &id) const;
     void revealFocus(const Rect &viewport, float &scroll) const;
+    // Walks the focus to the nearest control in a direction, the way the game screens' focus does: a control in
+    // the same column (or row) wins over one that is merely in that direction.
+    bool stepFocus(int direction);
     // A scroll box over viewport: the mouse wheel, a scrollbar when the content is taller, and dragging the content
     // itself (a touch screen's swipe; a press that moves past a few pixels becomes a drag and no longer clicks).
     void scrollViewport(const Rect &viewport, float contentHeight, float &scroll, float wheelStep = 33,
@@ -95,6 +98,9 @@ class MenuDesignScreen : public MenuScreenBase
     std::string m_focus;
     std::string m_pressed;
     bool m_keyboardFocus = false;
+    // The pointer the last frame left: a hand (or the right stick) that moved it is aiming, not walking a list.
+    float m_lastPointerX = -1.0f;
+    float m_lastPointerY = -1.0f;
     bool m_overGameplay = false;
     GameAudioSystem *m_pAudio = nullptr;
     bool m_textEditing = false;

@@ -112,22 +112,68 @@ void MenuDesignScreen::beginDesign(const std::string &screen)
     }
     m_designScreen = screen;
     setDesignClip(std::nullopt);
-    if (leftMouseJustPressed() || rightMouseJustPressed())
+
+    // A pointer that moved is a hand aiming, not a list being walked: the arrows' focus ring gives way to it.
+    const float pointerX = inputFrame().pointerX;
+    const float pointerY = inputFrame().pointerY;
+    const bool pointerMoved = pointerX != m_lastPointerX || pointerY != m_lastPointerY;
+    m_lastPointerX = pointerX;
+    m_lastPointerY = pointerY;
+
+    if (leftMouseJustPressed() || rightMouseJustPressed() || pointerMoved)
     {
         m_keyboardFocus = false;
     }
-    if (!modalOpen() && keyPressed(SDL_SCANCODE_TAB) && !m_focusTargets.empty())
+
+    if (!modalOpen())
     {
-        m_keyboardFocus = true;
-        const auto position = std::find(m_focusTargets.begin(), m_focusTargets.end(), m_focus);
-        int index = position == m_focusTargets.end() ? -1 : int(position - m_focusTargets.begin());
-        const int step = isScancodeHeld(SDL_SCANCODE_LSHIFT) || isScancodeHeld(SDL_SCANCODE_RSHIFT) ? -1 : 1;
-        index = (index + step + int(m_focusTargets.size())) % int(m_focusTargets.size());
-        m_focus = m_focusTargets[index];
-        const auto rect = m_focusRects.find(m_focus);
-        if (rect != m_focusRects.end())
+        int direction = 0;
+
+        if (keyPressed(SDL_SCANCODE_UP))
         {
-            m_revealFocus = rect->second;
+            direction = 1;
+        }
+        else if (keyPressed(SDL_SCANCODE_DOWN))
+        {
+            direction = 2;
+        }
+        else if (keyPressed(SDL_SCANCODE_LEFT))
+        {
+            direction = 4;
+        }
+        else if (keyPressed(SDL_SCANCODE_RIGHT))
+        {
+            direction = 8;
+        }
+
+        if (direction != 0)
+        {
+            // A menu is a layout, not a list: the D-pad walks it the way the eye does, to the nearest control on
+            // that side, so pressing down in a column of buttons never jumps to a corner of the page.
+            if (stepFocus(direction))
+            {
+                m_keyboardFocus = true;
+                const auto rect = m_focusRects.find(m_focus);
+
+                if (rect != m_focusRects.end())
+                {
+                    m_revealFocus = rect->second;
+                }
+            }
+        }
+        else if (keyPressed(SDL_SCANCODE_TAB) && !m_focusTargets.empty())
+        {
+            m_keyboardFocus = true;
+            const auto position = std::find(m_focusTargets.begin(), m_focusTargets.end(), m_focus);
+            int index = position == m_focusTargets.end() ? -1 : int(position - m_focusTargets.begin());
+            const int step = isScancodeHeld(SDL_SCANCODE_LSHIFT) || isScancodeHeld(SDL_SCANCODE_RSHIFT) ? -1 : 1;
+            index = (index + step + int(m_focusTargets.size())) % int(m_focusTargets.size());
+            m_focus = m_focusTargets[index];
+            const auto rect = m_focusRects.find(m_focus);
+            if (rect != m_focusRects.end())
+            {
+                m_revealFocus = rect->second;
+            }
         }
     }
     m_focusTargets.clear();
@@ -137,6 +183,121 @@ void MenuDesignScreen::beginDesign(const std::string &screen)
 bool MenuDesignScreen::focused(const std::string &id) const
 {
     return m_focus == id && !modalOpen();
+}
+
+bool MenuDesignScreen::stepFocus(int direction)
+{
+    if (m_focusRects.empty())
+    {
+        return false;
+    }
+
+    Rect current = {};
+    auto currentRect = m_focusRects.find(m_focus);
+    bool hasCurrent = currentRect != m_focusRects.end();
+
+    if (hasCurrent)
+    {
+        current = currentRect->second;
+    }
+    else
+    {
+        // Nothing focused yet: start at the control nearest the pointer, so the first press continues from where
+        // the eye already is instead of from the top of the page.
+        const float pointerX = inputFrame().pointerX;
+        const float pointerY = inputFrame().pointerY;
+        float bestDistance = 0.0f;
+
+        for (const auto &[id, rect] : m_focusRects)
+        {
+            const float dx = rect.x + rect.width * 0.5f - pointerX;
+            const float dy = rect.y + rect.height * 0.5f - pointerY;
+            const float distance = dx * dx + dy * dy;
+
+            if (!hasCurrent || distance < bestDistance)
+            {
+                m_focus = id;
+                current = rect;
+                bestDistance = distance;
+                hasCurrent = true;
+            }
+        }
+
+        if (!hasCurrent)
+        {
+            return false;
+        }
+    }
+
+    const float focusCenterX = current.x + current.width * 0.5f;
+    const float focusCenterY = current.y + current.height * 0.5f;
+    std::string bestId;
+    float bestCost = 0.0f;
+
+    for (const auto &[id, rect] : m_focusRects)
+    {
+        if (id == m_focus)
+        {
+            continue;
+        }
+
+        const float targetCenterX = rect.x + rect.width * 0.5f;
+        const float targetCenterY = rect.y + rect.height * 0.5f;
+        const bool overlapsX = rect.x < current.x + current.width && rect.x + rect.width > current.x;
+        const bool overlapsY = rect.y < current.y + current.height && rect.y + rect.height > current.y;
+        float along = 0.0f;
+        float across = 0.0f;
+        bool aligned = false;
+
+        switch (direction)
+        {
+        case 1: // up
+            along = focusCenterY - targetCenterY;
+            across = std::fabs(targetCenterX - focusCenterX);
+            aligned = overlapsX;
+            break;
+        case 2: // down
+            along = targetCenterY - focusCenterY;
+            across = std::fabs(targetCenterX - focusCenterX);
+            aligned = overlapsX;
+            break;
+        case 4: // left
+            along = focusCenterX - targetCenterX;
+            across = std::fabs(targetCenterY - focusCenterY);
+            aligned = overlapsY;
+            break;
+        case 8: // right
+            along = targetCenterX - focusCenterX;
+            across = std::fabs(targetCenterY - focusCenterY);
+            aligned = overlapsY;
+            break;
+        default:
+            break;
+        }
+
+        if (along <= 1.0f)
+        {
+            continue;
+        }
+
+        // A control in the same column (or row) wins over one that is only roughly in the direction; a control
+        // half a page away sideways is not the next button even if it is a little closer in that direction.
+        const float cost = along + across * (aligned ? 0.6f : 2.6f);
+
+        if (bestId.empty() || cost < bestCost)
+        {
+            bestId = id;
+            bestCost = cost;
+        }
+    }
+
+    if (bestId.empty())
+    {
+        return true;
+    }
+
+    m_focus = bestId;
+    return true;
 }
 
 void MenuDesignScreen::revealFocus(const Rect &viewport, float &scroll) const
@@ -489,12 +650,17 @@ MenuDesignScreen::Hotspot MenuDesignScreen::hotspot(const std::string &id, const
     if (available)
     {
         m_focusTargets.push_back(id);
-        if (m_designClip)
-        {
-            m_focusRects[id] = rect;
-        }
+        // Every control says where it was drawn, clipped or not: the pad walks these rectangles, and a row that
+        // scrolls out of its box still has to be steerable back into it.
+        m_focusRects[id] = rect;
     }
     result.hovered = available && pointerInside(rect);
+    if (result.hovered && !m_keyboardFocus)
+    {
+        // Aiming with the pointer picks the control under it, so a pad press lands there. Once the D-pad has
+        // taken over (m_keyboardFocus), hovering must not drag the focus back to where the pointer was left.
+        m_focus = id;
+    }
     if (result.hovered && leftMouseJustPressed())
     {
         m_pressed = id;

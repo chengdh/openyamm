@@ -3,6 +3,7 @@
 #include "game/ui/GameplayBuffHud.h"
 #include "engine/Localization.h"
 #include "game/ui/GameplayHudOverlaySupport.h"
+#include "game/ui/GameplayUiFocus.h"
 #include "game/ui/GameplayBattleOrders.h"
 
 #include "game/gameplay/GameMechanics.h"
@@ -676,7 +677,13 @@ bool GameplayHudOverlaySupport::tryPopulateItemInspectOverlayFromRenderedHudItem
 
     const GameplayInputFrame *pInput = context.currentGameplayInputFrame();
 
-    if (pInput == nullptr || !pInput->rightMouseButton.held)
+    // A pad that lands on an item describes it, which is what a player expects of a focus ring on a chest, a
+    // shop's stock, a bag. The mouse says so by holding the right button; the pad has no such gesture, so the
+    // focus itself is the ask.
+    GameplayUiFocus::Target focusTarget = {};
+    const bool inspectByFocus = GameplayUiFocus::focusRect(focusTarget);
+
+    if (pInput == nullptr || (!pInput->rightMouseButton.held && !inspectByFocus))
     {
         return false;
     }
@@ -688,17 +695,43 @@ bool GameplayHudOverlaySupport::tryPopulateItemInspectOverlayFromRenderedHudItem
          it != context.renderedInspectableHudItems().rend();
          ++it)
     {
-        if (mouseX < it->x
-            || mouseX >= it->x + it->width
-            || mouseY < it->y
-            || mouseY >= it->y + it->height)
+        if (inspectByFocus)
         {
-            continue;
-        }
+            // The ring is measured on the item's own art, which can be a thin shaft with nothing in the middle,
+            // so the pointer's pixel test would refuse the item the ring is plainly on. Overlap with the ring is
+            // the answer instead.
+            const float overlapWidth = std::min(it->x + it->width, focusTarget.x + focusTarget.width)
+                - std::max(it->x, focusTarget.x);
+            const float overlapHeight = std::min(it->y + it->height, focusTarget.y + focusTarget.height)
+                - std::max(it->y, focusTarget.y);
 
-        if (!it->wholeAreaHits && !context.isOpaqueHudPixelAtPoint(*it, mouseX, mouseY))
+            if (overlapWidth <= 0.0f || overlapHeight <= 0.0f)
+            {
+                continue;
+            }
+
+            const float overlap = overlapWidth * overlapHeight;
+            const float targetArea = focusTarget.width * focusTarget.height;
+
+            if (overlap < std::min(it->width * it->height, targetArea) * 0.7f)
+            {
+                continue;
+            }
+        }
+        else
         {
-            continue;
+            if (mouseX < it->x
+                || mouseX >= it->x + it->width
+                || mouseY < it->y
+                || mouseY >= it->y + it->height)
+            {
+                continue;
+            }
+
+            if (!it->wholeAreaHits && !context.isOpaqueHudPixelAtPoint(*it, mouseX, mouseY))
+            {
+                continue;
+            }
         }
 
         overlay.active = true;
@@ -984,7 +1017,7 @@ void GameplayHudOverlaySupport::updateCharacterInspectOverlay(
     }
     const std::optional<GameplayResolvedHudLayoutElement> viewport =
         context.resolveHudLayoutElement("CharacterSkillsViewport", width, height, 0, 0);
-    if (!viewport || !GameplayHudCommon::isPointerInsideResolvedElement(*viewport, mouseX, mouseY))
+    if (!viewport || !GameplayHudCommon::isPointerInsideResolvedRegion(*viewport, mouseX, mouseY))
     {
         return;
     }

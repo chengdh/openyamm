@@ -9,6 +9,7 @@
 #include "game/ui/GameplayHouseShopLedgerRenderer.h"
 #include "game/ui/HouseShopLayout.h"
 #include "game/ui/SpellbookKnowledgeMarkers.h"
+#include "game/ui/GameplayUiFocus.h"
 #include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
 
@@ -1703,6 +1704,10 @@ void GameplayDialogueRenderer::renderDialogueEventPanel(
                     resolvedHouseTitle,
                     houseTitle);
             resolvedHouseTitle.height = std::max(resolvedHouseTitle.height, renderedTitleHeight);
+            // The shop's heading is a caption, not a choice. It is hover-tested while the pad's pointer rests on
+            // it, which used to make the focus ring settle on the heading instead of the first topic row.
+            GameplayUiFocus::excludeRect(resolvedHouseTitle.x, resolvedHouseTitle.y, resolvedHouseTitle.width,
+                resolvedHouseTitle.height);
         }
 
         contentY += resolvedHouseTitle.height + houseTitleToPortraitGap;
@@ -1726,6 +1731,7 @@ void GameplayDialogueRenderer::renderDialogueEventPanel(
          portraitAreaWidth,
          portraitBorderHeight,
          portraitBorderWidth,
+         isResidentSelectionMode,
          renderAboveHud,
          hudZThreshold](
             float startY,
@@ -1741,6 +1747,14 @@ void GameplayDialogueRenderer::renderDialogueEventPanel(
             const float portraitX =
                 std::round(cardPortraitAreaX + (portraitAreaWidth - portraitBorderWidth) * 0.5f);
             const float portraitBorderY = std::round(portraitY + (portraitAreaHeight - portraitBorderHeight) * 0.5f);
+
+            // In a tavern's "who do you want to talk to" screen the portraits themselves are the buttons: the
+            // click handler tests exactly this rectangle, so the pad must be able to land on it as well.
+            if (isResidentSelectionMode)
+            {
+                GameplayUiFocus::noteInteractiveTarget(
+                    portraitX, portraitBorderY, portraitBorderWidth, portraitBorderHeight);
+            }
             float nextY = portraitY + portraitAreaHeight;
             std::optional<GameplayScreenRuntime::HudTextureHandle> transitionIcon;
             const bool isMapIcon = participantVisual == EventDialogParticipantVisual::MapIcon;
@@ -1849,7 +1863,11 @@ void GameplayDialogueRenderer::renderDialogueEventPanel(
                 resolvedName.scale = nameScale;
                 const float renderedNameHeight = renderWrappedCenteredDialogueTitle(
                     view, *pNpcNameLayout, resolvedName, Engine::localizeKnown(name));
-                nextY = resolvedName.y + std::max(resolvedName.height, renderedNameHeight);
+                const float drawnNameHeight = std::max(resolvedName.height, renderedNameHeight);
+                // A speaker's name is a caption, not a selectable topic. Hover-testing it must not make it a
+                // focus target: the pad's own pointer used to park the ring on this label.
+                GameplayUiFocus::excludeRect(resolvedName.x, resolvedName.y, resolvedName.width, drawnNameHeight);
+                nextY = resolvedName.y + drawnNameHeight;
             }
 
             return nextY;
@@ -2085,6 +2103,10 @@ void GameplayDialogueRenderer::renderDialogueEventPanel(
                             resolvedRow.height,
                             std::max(topicLineHeight, actionPressHeights[actionIndex]) + pressAreaInsetY * 2.0f);
                     const float pressAreaY = resolvedRow.y + (resolvedRow.height - pressAreaHeight) * 0.5f;
+                    // The topic rows hit-test themselves instead of going through the shared hover test, so the
+                    // pad is told about them here: a conversation is exactly where it needs to land on a line.
+                    GameplayUiFocus::noteInteractiveTarget(
+                        resolvedRow.x, pressAreaY, resolvedRow.width, pressAreaHeight);
                     const bool isHovered = !showHoveredShopTopic
                         && dialogMouseX >= resolvedRow.x
                         && dialogMouseX < resolvedRow.x + resolvedRow.width
@@ -2204,7 +2226,8 @@ void GameplayDialogueRenderer::renderDialogueBodyText(
         interaction.dialogueBodyScrollLines = 0;
     }
     const GameplayInputFrame *pInput = view.currentGameplayInputFrame();
-    if (pInput != nullptr && GameplayHudCommon::isPointerInsideResolvedElement(
+    // The body text is read, not pressed: it answers the wheel but is no control for the pad to land on.
+    if (pInput != nullptr && GameplayHudCommon::isPointerInsideResolvedRegion(
         *resolvedText, pInput->pointerX, pInput->pointerY))
     {
         interaction.dialogueBodyScrollLines -= static_cast<int>(pInput->mouseWheelDelta * 3);

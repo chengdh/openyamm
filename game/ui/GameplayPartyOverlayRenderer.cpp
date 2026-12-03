@@ -11,6 +11,7 @@
 #include "game/ui/RestHourglassAnimation.h"
 #include "engine/SpriteAtlas.h"
 #include "game/ui/GameplayUiSkin.h"
+#include "game/ui/GameplayUiFocus.h"
 #include "game/ui/SpellbookKnowledgeMarkers.h"
 
 #include "engine/ImageAssetLoader.h"
@@ -10282,6 +10283,19 @@ void GameplayPartyOverlayRenderer::renderCharacterOverlay(
         }
 
         const std::string normalizedLayoutId = toLowerCopy(pLayout->id);
+
+        // The character page's tab strip and exit button are hit-tested from this render loop. Register them as
+        // real commands here: the pad only walks interactive targets, and the item-inspect popup does not replace
+        // this screen, so these buttons stay reachable while it is open.
+        if (normalizedLayoutId == "characterstatsbutton"
+            || normalizedLayoutId == "characterskillsbutton"
+            || normalizedLayoutId == "characterinventorybutton"
+            || normalizedLayoutId == "characterawardsbutton"
+            || normalizedLayoutId == "characterexitbutton")
+        {
+            GameplayUiFocus::noteInteractiveTarget(
+                resolved->x, resolved->y, resolved->width, resolved->height);
+        }
 
         if (isAdventurersInnRoster)
         {

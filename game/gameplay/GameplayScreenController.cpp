@@ -16,6 +16,7 @@
 #include "game/rules/GameRules.h"
 #include "game/ui/GameplayHudOverlaySupport.h"
 #include "game/ui/GameplayHudOverlayRenderer.h"
+#include "game/ui/GameplayUiFocus.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
 #include "game/ui/GameplayJournalProgress.h"
 #include "game/ui/GameplayQuickItems.h"
@@ -580,10 +581,24 @@ void GameplayScreenController::updateStandardHudItemInspectOverlayFromMouse(
         return;
     }
 
+    // A pad has no inspect gesture: the focus ring itself is the request to describe an item. It has to be
+    // handled ahead of the right-button gate, otherwise every frame was thrown away before the rendered-item
+    // inspect code ever saw the focus, and the detail popup never appeared in a shop, a bag or a chest.
+    GameplayUiFocus::Target focusTarget = {};
+    const bool inspectByFocus = GameplayUiFocus::focusRect(focusTarget);
+
     if (!input.rightMouseButton.held)
     {
-        context.interactionState().itemInspectInteractionLatch = false;
-        context.interactionState().itemInspectInteractionKey = 0;
+        if (!inspectByFocus)
+        {
+            context.interactionState().itemInspectInteractionLatch = false;
+            context.interactionState().itemInspectInteractionKey = 0;
+            return;
+        }
+
+        // Only show the description. The right button's extra interaction (an identify/skill check on the
+        // inspected item) stays a deliberate mouse gesture; walking the focus across a bag must not fire it.
+        updateRenderedHudItemInspectOverlay(context, width, height);
         return;
     }
 

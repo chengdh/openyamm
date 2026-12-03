@@ -17,6 +17,7 @@ add_library(openyamm_game STATIC
     render/SkyRenderer.cpp
     app/ScreenManager.cpp
     app/GameInputSystem.cpp
+    app/GamepadInput.cpp
     app/ProfilingControl.cpp
     arcomage/ArcomageAi.cpp
     arcomage/ArcomageLoader.cpp
@@ -181,7 +182,6 @@ add_library(openyamm_game STATIC
     mm9/Mm9SkillTrainer.cpp
     mm9/Mm9QuestMarkers.cpp
     data/GameDataLoader.cpp
-    outdoor/HeadlessOutdoorDiagnostics.cpp
     tables/HouseTable.cpp
     tables/IconFrameTable.cpp
     items/ItemEnchantTables.cpp
@@ -355,6 +355,7 @@ add_library(openyamm_game STATIC
     ui/EnemyHealthBarRenderer.cpp
     ui/GameplayHudRenderer.cpp
     ui/GameplayUiSkin.cpp
+    ui/GameplayUiFocus.cpp
     ui/HudDrawList.cpp
     ui/GameplayPortraitGems.cpp
     ui/GameplayBuffHud.cpp
@@ -422,6 +423,18 @@ add_library(openyamm_game STATIC
     app/GameUpdater.cpp
     ${OPENYAMM_IMGUI_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
 )
+
+# The headless diagnostics harness is a desktop developer tool; app/main.cpp only offers its commands off Android.
+# Its translation unit is thirty-eight thousand lines behind eighty-six includes, by far the heaviest in the
+# project, so the handheld build leaves it out instead of paying for something it cannot run.
+if (NOT ANDROID)
+    target_sources(openyamm_game PRIVATE outdoor/HeadlessOutdoorDiagnostics.cpp)
+
+    # Where it is built it still needs to fit: at the release optimisation level it peaks above what a modest
+    # machine has, so no optimisation pass (it is a dump tool, its speed does not matter, and the optimiser is
+    # most of the peak) and no debug info (nobody steps through a diagnostics dump).
+    set_source_files_properties(outdoor/HeadlessOutdoorDiagnostics.cpp PROPERTIES COMPILE_OPTIONS "-g0;-O0")
+endif()
 
 if (APPLE)
     target_sources(openyamm_game PRIVATE app/AppleBundlePaths.cpp)

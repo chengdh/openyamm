@@ -58,6 +58,7 @@ public class OpenYammActivity extends SDLActivity {
         }
         applyImmersiveMode();
         installTextInputViewOptions();
+        installGamepadCursor();
     }
 
     @Override
@@ -110,6 +111,33 @@ public class OpenYammActivity extends SDLActivity {
 
     // The main menu's update notice (game/app/GameUpdater.cpp): "state|release|bytes|message".
     private static volatile String updaterResult = "idle|||";
+
+    private static volatile GamepadCursorView gamepadCursor;
+
+    private void installGamepadCursor() {
+        if (mLayout == null || gamepadCursor != null) {
+            return;
+        }
+
+        GamepadCursorView cursor = new GamepadCursorView(this);
+        // Fill the surface: the focus ring is drawn wherever the focused control is, not only at a point.
+        mLayout.addView(cursor, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        gamepadCursor = cursor;
+    }
+
+    // The engine draws no pointer on Android (see GamepadCursorView), so it hands over, every frame in cursor
+    // mode, the pointer and the rect of the control the pad's focus is on: render pixels plus the render size.
+    public static void updateGamepadCursor(float x, float y, float renderWidth, float renderHeight, boolean visible,
+                                           float focusX, float focusY, float focusWidth, float focusHeight,
+                                           boolean focusVisible) {
+        GamepadCursorView cursor = gamepadCursor;
+
+        if (cursor != null) {
+            cursor.update(x, y, renderWidth, renderHeight, visible, focusX, focusY, focusWidth, focusHeight,
+                          focusVisible);
+        }
+    }
 
     static String updaterInstalledVersion() {
         return OpenYammUpdater.installedRelease(getContext());

@@ -215,6 +215,13 @@ public:
         const GameplayResolvedHudLayoutElement &resolved,
         float pointerX,
         float pointerY);
+    // The same test for a whole region rather than a control: a scroll view, a bag's grid, a panel behind its
+    // buttons. It measures without teaching the pad a place to land, because a pad that stops on a container
+    // looks stuck - the ring sits on empty parchment and no press does anything.
+    static bool isPointerInsideResolvedRegion(
+        const GameplayResolvedHudLayoutElement &resolved,
+        float pointerX,
+        float pointerY);
     static const std::string *resolveInteractiveAssetName(
         const UiLayoutManager::LayoutElement &layout,
         const GameplayResolvedHudLayoutElement &resolved,

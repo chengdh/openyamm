@@ -10542,6 +10542,12 @@ void GameApplication::handleSdlEvent(const SDL_Event &event)
 
     IScreen *pActiveScreen = m_screenManager.activeScreen();
 
+    if (isGamepadSdlEvent(event))
+    {
+        m_gameInputSystem.handleSdlEvent(event);
+        return;
+    }
+
     m_gameInputSystem.handleSdlEvent(event);
 
 #if defined(__ANDROID__) || defined(OPENYAMM_IOS)
@@ -16858,6 +16864,11 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
     }
 
     m_previousHudScreenStateForInput = hudScreenStateForInput;
+    // The pad's focus is per screen: opening another one drops the controls of the one behind it.
+    m_gameInputSystem.setHudScreenState(static_cast<int>(hudScreenStateForInput));
+    // A screen on top of play (the pause menu, its settings pages) keeps its own keyboard focus list, so the pad
+    // drives that rather than the HUD's rectangles.
+    m_gameInputSystem.setMenuScreenActive(pActiveScreenForInput != nullptr);
     const GameplayScreenState::PendingSpellTargetState &pendingSpellTargetForInput =
         m_gameSession.gameplayScreenState().pendingSpellTarget();
     const bool mobileGameplayTouchControlsEnabled =

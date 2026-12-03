@@ -1,8 +1,14 @@
 #include "game/app/GameInputSystem.h"
 
 #include "game/app/MobileJoystickDirection.h"
+#include "game/ui/GameplayUiFocus.h"
 
 #include <SDL3/SDL.h>
+
+#if defined(__ANDROID__)
+#include <jni.h>
+#include <SDL3/SDL_system.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +20,67 @@ namespace OpenYAMM::Game
 {
 namespace
 {
+#if defined(__ANDROID__)
+// The engine draws no pointer of its own and Android only paints a system cursor for a real mouse,
+// so the gamepad's pointer and the ring around the control its focus is on are painted by the activity
+// (GamepadCursorView). Positions are handed over in render pixels together with the render size, which
+// the view scales to its layout.
+void publishGamepadCursor(float x, float y, float renderWidth, float renderHeight, bool visible, float focusX,
+                          float focusY, float focusWidth, float focusHeight, bool focusVisible)
+{
+    static jclass activityClass = nullptr;
+    static jmethodID method = nullptr;
+
+    JNIEnv *pEnvironment = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+
+    if (pEnvironment == nullptr)
+    {
+        return;
+    }
+
+    if (method == nullptr)
+    {
+        jobject activity = static_cast<jobject>(SDL_GetAndroidActivity());
+
+        if (activity == nullptr)
+        {
+            return;
+        }
+
+        jclass localClass = pEnvironment->GetObjectClass(activity);
+
+        if (localClass != nullptr)
+        {
+            activityClass = static_cast<jclass>(pEnvironment->NewGlobalRef(localClass));
+            pEnvironment->DeleteLocalRef(localClass);
+
+            if (activityClass != nullptr)
+            {
+                method = pEnvironment->GetStaticMethodID(activityClass, "updateGamepadCursor", "(FFFFZFFFFZ)V");
+            }
+        }
+
+        pEnvironment->DeleteLocalRef(activity);
+
+        if (method == nullptr)
+        {
+            return;
+        }
+    }
+
+    pEnvironment->CallStaticVoidMethod(activityClass, method, static_cast<jfloat>(x), static_cast<jfloat>(y),
+                                       static_cast<jfloat>(renderWidth), static_cast<jfloat>(renderHeight),
+                                       static_cast<jboolean>(visible), static_cast<jfloat>(focusX),
+                                       static_cast<jfloat>(focusY), static_cast<jfloat>(focusWidth),
+                                       static_cast<jfloat>(focusHeight), static_cast<jboolean>(focusVisible));
+
+    if (pEnvironment->ExceptionCheck())
+    {
+        pEnvironment->ExceptionClear();
+    }
+}
+#endif
+
 constexpr float MobileLogicalHeight = 480.0f;
 constexpr float MobileMovementZoneX = 0.0f;
 constexpr float MobileMovementZoneY = 160.0f;
@@ -68,6 +135,20 @@ void suppressButtonWhileHeld(bool physicalHeld, bool &logicalHeld, bool &suppres
 
 void GameInputSystem::handleSdlEvent(const SDL_Event &event)
 {
+    if (isGamepadSdlEvent(event))
+    {
+        m_gamepadInput.handleSdlEvent(event);
+        return;
+    }
+
+#if defined(__ANDROID__)
+    // A finger on the screen takes the pointer back from the pad.
+    if (event.type == SDL_EVENT_FINGER_DOWN || event.type == SDL_EVENT_FINGER_MOTION)
+    {
+        m_gamepadCursorVisibleUntilNanoseconds = 0;
+    }
+#endif
+
 #if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
     if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
         && event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT)
@@ -304,6 +385,11 @@ void GameInputSystem::updateFromEngineInput(
     m_frame.turboMovementEnabled = settings.turboMovementEnabled;
     m_frame.screenWidth = screenWidth;
     m_frame.screenHeight = screenHeight;
+    // The pad's focus list is refreshed by the screens that draw themselves; a frame's worth of rectangles is
+    // enough for the presses of the next one.
+    GameplayUiFocus::setScreenSize(static_cast<float>(screenWidth), static_cast<float>(screenHeight));
+    GameplayUiFocus::beginFrame(m_hudScreenState);
+    m_mobilePointerFromTouch = false;
     m_frame.mouseWheelDelta = blockGameplayInput ? 0.0f : mouseWheelDelta;
     m_frame.textInput = blockGameplayInput ? std::string() : std::move(m_pendingTextInput);
     m_pendingTextInput.clear();
@@ -988,6 +1074,7 @@ void GameInputSystem::updateFromEngineInput(
         m_mobilePointerPosition = std::array<float, 2>{
             m_frame.pointerX / static_cast<float>(screenWidth),
             m_frame.pointerY / static_cast<float>(screenHeight)};
+        m_mobilePointerFromTouch = true;
     }
 #else
     static_cast<void>(mobileGameplayTouchControlsEnabled);
@@ -997,6 +1084,433 @@ void GameInputSystem::updateFromEngineInput(
     static_cast<void>(mobileLongPressInspectEnabled);
     static_cast<void>(touchControls);
 #endif
+
+    // Gamepad rides the same action and mouse-look paths as the keyboard and mouse.
+    const uint64_t gamepadFrameTickNanoseconds = SDL_GetTicksNS();
+    float gamepadDeltaSeconds = 1.0f / 60.0f;
+
+    if (m_lastGamepadFrameTickNanoseconds != 0 && gamepadFrameTickNanoseconds > m_lastGamepadFrameTickNanoseconds)
+    {
+        gamepadDeltaSeconds = std::min(
+            static_cast<float>(gamepadFrameTickNanoseconds - m_lastGamepadFrameTickNanoseconds) / 1000000000.0f,
+            0.1f);
+
+#if defined(__ANDROID__)
+        // A frame this long was waiting on something rather than drawing: the log tells a stall from a wait.
+        if (gamepadFrameTickNanoseconds - m_lastGamepadFrameTickNanoseconds > 250000000ULL)
+        {
+            SDL_Log("[PADDBG] frame stall %llu ms",
+                static_cast<unsigned long long>(
+                    (gamepadFrameTickNanoseconds - m_lastGamepadFrameTickNanoseconds) / 1000000ULL));
+        }
+#endif
+    }
+
+    m_lastGamepadFrameTickNanoseconds = gamepadFrameTickNanoseconds;
+
+    if (!blockGameplayInput)
+    {
+        SDL_Window *pGamepadWindow = SDL_GetMouseFocus();
+
+        if (pGamepadWindow == nullptr)
+        {
+            pGamepadWindow = SDL_GetKeyboardFocus();
+        }
+
+        // The cursor is free whenever gameplay mouse-look is not capturing it (desktop) or the HUD
+        // is showing something other than plain gameplay (Android). Then the pad drives the pointer.
+#if defined(__ANDROID__)
+        const bool gamepadCursorMode = !mobileGameplayTouchControlsEnabled;
+#else
+        const bool gamepadCursorMode =
+            pGamepadWindow == nullptr || !SDL_GetWindowRelativeMouseMode(pGamepadWindow);
+#endif
+
+        // A press that is still down when the screen changes has already been spent on the screen that saw it
+        // go down. On the Thor the Start button reports as Back, whose default action opens the character page:
+        // without this, the same held press is read again as Escape in the page that just opened and closes it
+        // in the same breath.
+        const GamepadState &gamepadStateNow = m_gamepadInput.state();
+
+        if (m_gamepadCursorWasActive && !gamepadCursorMode)
+        {
+            for (size_t index = 0; index < GamepadButtonCount; ++index)
+            {
+                if (gamepadStateNow.buttons[index])
+                {
+                    m_gamepadSpentInPlay[index] = true;
+                }
+            }
+        }
+        else if (!m_gamepadCursorWasActive && gamepadCursorMode)
+        {
+            for (size_t index = 0; index < GamepadButtonCount; ++index)
+            {
+                if (gamepadStateNow.buttons[index])
+                {
+                    m_gamepadSpentInCursor[index] = true;
+                }
+            }
+        }
+
+        for (size_t index = 0; index < GamepadButtonCount; ++index)
+        {
+            if (!gamepadStateNow.buttons[index])
+            {
+                m_gamepadSpentInPlay[index] = false;
+                m_gamepadSpentInCursor[index] = false;
+            }
+        }
+
+        m_gamepadCursorWasActive = gamepadCursorMode;
+
+        const GamepadFrameResult gamepad = mapGamepadFrame(m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds,
+                                                          gamepadCursorMode,
+                                                          gamepadCursorMode ? &m_gamepadSpentInCursor
+                                                                            : &m_gamepadSpentInPlay);
+
+        {
+            // A press that changes the screen belongs to the screen that saw it go down. Waiting for the next
+            // frame to notice the screen has changed is one frame too late: by then the same held press has
+            // already been read on the new screen as its own key - Back closing the page it just opened, B
+            // swinging a sword or turning combat turn-based the moment the conversation it backed out of ends.
+            // So the press that was spent is latched the frame it is spent, and stays quiet until it is let go.
+            for (const GamepadButtonDefinition &definition : gamepadButtonDefinitions())
+            {
+                const size_t index = gamepadButtonIndex(definition.button);
+
+                if (!gamepadStateNow.buttons[index])
+                {
+                    continue;
+                }
+
+                const KeyboardAction action = settings.gamepad.action(definition.button);
+                bool spent = action == GamepadMenuAction;
+
+                if (!spent && gamepadCursorMode
+                    && (definition.button == GamepadButton::East || definition.button == GamepadButton::Back))
+                {
+                    spent = true;
+                }
+
+                // Anything but walking opens a screen or closes one; walking is merely held.
+                if (!spent && action != GamepadUnboundAction && action != KeyboardAction::Forward
+                    && action != KeyboardAction::Backward && action != KeyboardAction::Left
+                    && action != KeyboardAction::Right && gamepad.actionHeld[keyboardActionIndex(action)])
+                {
+                    spent = true;
+                }
+
+                if (spent)
+                {
+                    m_gamepadSpentInPlay[index] = true;
+                    m_gamepadSpentInCursor[index] = true;
+                }
+            }
+        }
+
+        if (gamepadCursorMode)
+        {
+            // A D-pad press moves the focus one control and repeats while held, like a console's list: the pads of
+            // a screen (a conversation's topics, a shop's rows, the slots of the character page) are not a grid the
+            // pad can count, so the screen itself reports what it has put on it and the focus walks that.
+            //
+            // The right stick is not a second D-pad. It is the mouse: it moves the pointer wherever the player
+            // aims it and leaves the choice of what is under it to the screen's own hover, which is what a
+            // player reaching for something out of the focus order expects.
+            int stepMask = (gamepad.navigateUp ? 1 : 0) | (gamepad.navigateDown ? 2 : 0)
+                | (gamepad.navigateLeft ? 4 : 0) | (gamepad.navigateRight ? 8 : 0);
+
+            bool applyStep = false;
+
+            if (stepMask != 0)
+            {
+                if (stepMask != m_gamepadCursorStepMask)
+                {
+                    applyStep = true;
+                    m_gamepadCursorNextRepeatNanoseconds = gamepadFrameTickNanoseconds
+                        + static_cast<uint64_t>(std::max(settings.gamepad.cursorRepeatDelaySeconds, 0.0f) * 1.0e9f);
+                }
+                else if (gamepadFrameTickNanoseconds >= m_gamepadCursorNextRepeatNanoseconds)
+                {
+                    applyStep = true;
+                    m_gamepadCursorNextRepeatNanoseconds = gamepadFrameTickNanoseconds
+                        + static_cast<uint64_t>(
+                            std::max(settings.gamepad.cursorRepeatIntervalSeconds, 0.01f) * 1.0e9f);
+                }
+            }
+
+            m_gamepadCursorStepMask = stepMask;
+
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+            // No real mouse here, so the engine owns the pointer: it starts in the middle of the screen (a corner
+            // is never over a panel), and a finger that moves it takes it over.
+            if (m_mobilePointerFromTouch)
+            {
+                m_gamepadCursorX = m_frame.pointerX;
+                m_gamepadCursorY = m_frame.pointerY;
+                m_gamepadCursorPlaced = true;
+                GameplayUiFocus::clearFocus();
+            }
+            else if (!m_gamepadCursorPlaced)
+            {
+                m_gamepadCursorX = screenWidth > 0 ? static_cast<float>(screenWidth) * 0.5f : 0.0f;
+                m_gamepadCursorY = screenHeight > 0 ? static_cast<float>(screenHeight) * 0.5f : 0.0f;
+                m_gamepadCursorPlaced = true;
+            }
+#else
+            // A desktop's mouse stays the pointer of record: the pad only borrows it while it is navigating.
+            m_gamepadCursorX = m_frame.pointerX;
+            m_gamepadCursorY = m_frame.pointerY;
+#endif
+
+            const bool stickMoved = gamepad.cursorDeltaX != 0.0f || gamepad.cursorDeltaY != 0.0f;
+
+            // Taking the stick is taking the mouse: the pointer goes where it is aimed, and the focus ring - which
+            // marks the control the D-pad last walked to - is no longer what the player is pointing at.
+            if (stickMoved)
+            {
+                GameplayUiFocus::clearFocus();
+            }
+
+            if (applyStep && m_menuScreenActive)
+            {
+                // A menu screen keeps its own keyboard focus list (MenuDesignScreen). The arrows are that list's
+                // input, and Return is what presses the focused control.
+                static constexpr SDL_Scancode MenuStepKeys[] = {SDL_SCANCODE_UP, SDL_SCANCODE_DOWN,
+                                                               SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT};
+
+                for (int bit = 0; bit < 4; ++bit)
+                {
+                    if ((stepMask & (1 << bit)) == 0)
+                    {
+                        continue;
+                    }
+
+                    m_frame.keyboardHeld[MenuStepKeys[bit]] = true;
+                    ++m_frame.keyboardPressCounts[MenuStepKeys[bit]];
+                }
+            }
+            else if (applyStep && screenWidth > 0 && screenHeight > 0)
+            {
+                // Nothing focused yet: the press enters the screen, it does not enter it and walk one more step.
+                // Doing both made the first press land two entries away from where the player was looking.
+                if (!GameplayUiFocus::hasFocus())
+                {
+                    const GameplayUiFocus::Direction entry = (stepMask & 1) != 0   ? GameplayUiFocus::Direction::Up
+                        : (stepMask & 2) != 0                                      ? GameplayUiFocus::Direction::Down
+                        : (stepMask & 4) != 0                                      ? GameplayUiFocus::Direction::Left
+                                                                                   : GameplayUiFocus::Direction::Right;
+
+                    if (!GameplayUiFocus::focusEntry(entry, m_gamepadCursorX, m_gamepadCursorY))
+                    {
+                        // The screen's controls have not been drawn yet this frame. The press is held for a moment
+                        // instead of dropped, so opening a panel and pressing down in the same breath still lands.
+                        m_gamepadPendingFocusStepMask = stepMask;
+                        m_gamepadPendingFocusStepUntil =
+                            gamepadFrameTickNanoseconds + 500000000ULL;
+                    }
+                }
+                else
+                {
+                    if ((stepMask & 1) != 0)
+                    {
+                        GameplayUiFocus::move(GameplayUiFocus::Direction::Up);
+                    }
+
+                    if ((stepMask & 2) != 0)
+                    {
+                        GameplayUiFocus::move(GameplayUiFocus::Direction::Down);
+                    }
+
+                    if ((stepMask & 4) != 0)
+                    {
+                        GameplayUiFocus::move(GameplayUiFocus::Direction::Left);
+                    }
+
+                    if ((stepMask & 8) != 0)
+                    {
+                        GameplayUiFocus::move(GameplayUiFocus::Direction::Right);
+                    }
+                }
+            }
+
+            if (m_gamepadPendingFocusStepMask != 0 && gamepadFrameTickNanoseconds < m_gamepadPendingFocusStepUntil
+                && screenWidth > 0 && screenHeight > 0 && GameplayUiFocus::targetCount() > 0)
+            {
+                const int pending = m_gamepadPendingFocusStepMask;
+                m_gamepadPendingFocusStepMask = 0;
+
+                const GameplayUiFocus::Direction entry = (pending & 1) != 0   ? GameplayUiFocus::Direction::Up
+                    : (pending & 2) != 0                                      ? GameplayUiFocus::Direction::Down
+                    : (pending & 4) != 0                                      ? GameplayUiFocus::Direction::Left
+                                                                              : GameplayUiFocus::Direction::Right;
+                GameplayUiFocus::focusEntry(entry, m_gamepadCursorX, m_gamepadCursorY);
+            }
+
+            GameplayUiFocus::Target focusTarget = {};
+            const bool hasFocus = GameplayUiFocus::focusRect(focusTarget);
+
+            if (screenWidth > 0 && screenHeight > 0 && hasFocus)
+            {
+                // The pointer sits on the middle of the focused control, so the screen's own hover test lights it
+                // up and an A press clicks it: one hit-test path, the one the mouse already uses.
+                m_gamepadCursorX = focusTarget.x + focusTarget.width * 0.5f;
+                m_gamepadCursorY = focusTarget.y + focusTarget.height * 0.5f;
+            }
+            else if (stickMoved && screenWidth > 0 && screenHeight > 0)
+            {
+                m_gamepadCursorX = std::clamp(m_gamepadCursorX + gamepad.cursorDeltaX, 0.0f,
+                                              static_cast<float>(screenWidth - 1));
+                m_gamepadCursorY = std::clamp(m_gamepadCursorY + gamepad.cursorDeltaY, 0.0f,
+                                              static_cast<float>(screenHeight - 1));
+            }
+
+            if (screenWidth > 0 && screenHeight > 0)
+            {
+                m_frame.pointerX = m_gamepadCursorX;
+                m_frame.pointerY = m_gamepadCursorY;
+
+                if (pGamepadWindow != nullptr)
+                {
+                    SDL_WarpMouseInWindow(pGamepadWindow, m_gamepadCursorX, m_gamepadCursorY);
+                }
+            }
+
+            {
+                // DEBUG-PAD-CLICK
+                static bool dbgLmb = false;
+                static int dbgFocus = -1;
+
+                if (leftMouseButtonHeld != dbgLmb || (hasFocus ? 1 : 0) != dbgFocus)
+                {
+                    SDL_Log("[PADDBG] lmb=%d focus=%d rect=%.0f,%.0f,%.0fx%.0f ptr=%.0f,%.0f physical=%d",
+                            static_cast<int>(leftMouseButtonHeld), static_cast<int>(hasFocus), focusTarget.x,
+                            focusTarget.y, focusTarget.width, focusTarget.height, m_frame.pointerX, m_frame.pointerY,
+                            static_cast<int>(physicalLeftMouseButtonHeld));
+                    dbgLmb = leftMouseButtonHeld;
+                    dbgFocus = hasFocus ? 1 : 0;
+                }
+            }
+
+            if (m_menuScreenActive)
+            {
+                // A menu screen's controls answer Return, not a click, so the pad's A is handed over as one and the
+                // left button stays quiet: otherwise the button under the pointer and the focused button could both
+                // act on a single press.
+                if (gamepad.cursorLeftHeld)
+                {
+                    m_frame.keyboardHeld[SDL_SCANCODE_RETURN] = true;
+
+                    if (!m_previousMenuAcceptHeld)
+                    {
+                        ++m_frame.keyboardPressCounts[SDL_SCANCODE_RETURN];
+                    }
+                }
+
+                m_previousMenuAcceptHeld = gamepad.cursorLeftHeld;
+            }
+            else
+            {
+                // A click is a press and a release, and screens that answer on the release - a shop's row, a bag's
+                // slot - waited for the player to let go, which read as the pad being slow. The pad's A is handed
+                // over as a tap: down for a couple of frames, then up, so the screen answers while the thumb is
+                // still on the button. Holding it does not repeat the click; the next one needs a fresh press.
+                if (gamepad.cursorLeftHeld && !m_gamepadPreviousCursorLeft)
+                {
+                    m_gamepadClickPulseFrames = 2;
+                }
+
+                if (m_gamepadClickPulseFrames > 0)
+                {
+                    leftMouseButtonHeld = true;
+                    --m_gamepadClickPulseFrames;
+                }
+
+                m_gamepadPreviousCursorLeft = gamepad.cursorLeftHeld;
+            }
+
+            rightMouseButtonHeld = rightMouseButtonHeld || gamepad.cursorRightHeld;
+
+#if defined(__ANDROID__)
+            // Android paints no system cursor for a gamepad, so the activity draws the pointer the pad
+            // moves. It shows while the pad is in use and steps aside when a finger takes over.
+            const GamepadState &gamepadState = m_gamepadInput.state();
+            const bool gamepadActive =
+                std::fabs(gamepadState.leftX) > 0.2f || std::fabs(gamepadState.leftY) > 0.2f
+                || std::fabs(gamepadState.rightX) > 0.2f || std::fabs(gamepadState.rightY) > 0.2f
+                || std::any_of(gamepadState.buttons.begin(), gamepadState.buttons.end(),
+                               [](bool pressed)
+                               {
+                                   return pressed;
+                               });
+
+            if (gamepadActive)
+            {
+                m_gamepadCursorVisibleUntilNanoseconds = gamepadFrameTickNanoseconds + 4000000000ULL;
+            }
+
+            const bool showGamepadCursor = screenWidth > 0 && screenHeight > 0 && !m_mobilePointerFromTouch
+                && gamepadFrameTickNanoseconds < m_gamepadCursorVisibleUntilNanoseconds;
+
+            if (showGamepadCursor || m_gamepadCursorPublished != showGamepadCursor)
+            {
+                publishGamepadCursor(m_frame.pointerX, m_frame.pointerY, static_cast<float>(screenWidth),
+                                     static_cast<float>(screenHeight), showGamepadCursor, focusTarget.x,
+                                     focusTarget.y, focusTarget.width, focusTarget.height,
+                                     showGamepadCursor && hasFocus);
+                m_gamepadCursorPublished = showGamepadCursor;
+            }
+#endif
+        }
+#if defined(__ANDROID__)
+        else if (m_gamepadCursorPublished)
+        {
+            publishGamepadCursor(0.0f, 0.0f, 1.0f, 1.0f, false, 0.0f, 0.0f, 0.0f, 0.0f, false);
+            m_gamepadCursorPublished = false;
+        }
+#endif
+
+        if (!gamepadCursorMode)
+        {
+            // The next screen the pad drives starts with the pointer in the middle again.
+            m_gamepadCursorPlaced = false;
+            m_gamepadCursorStepMask = 0;
+        }
+
+        if (gamepad.escapeHeld)
+        {
+            m_frame.keyboardHeld[SDL_SCANCODE_ESCAPE] = true;
+
+            if (!m_previousGamepadEscapeHeld)
+            {
+                ++m_frame.keyboardPressCounts[SDL_SCANCODE_ESCAPE];
+            }
+        }
+
+        m_previousGamepadEscapeHeld = gamepad.escapeHeld;
+
+        for (const KeyboardBindingDefinition &definition : keyboardBindingDefinitions())
+        {
+            const size_t actionIndex = keyboardActionIndex(definition.action);
+
+            if (!gamepad.actionHeld[actionIndex])
+            {
+                continue;
+            }
+
+            actionHeld[actionIndex] = true;
+
+            const SDL_Scancode scancode = settings.keyboard.keyboardBinding(definition.action);
+            if (scancode > SDL_SCANCODE_UNKNOWN && scancode < SDL_SCANCODE_COUNT)
+            {
+                m_frame.keyboardHeld[scancode] = true;
+            }
+        }
+
+        m_frame.relativeMouseX += gamepad.lookDeltaX;
+        m_frame.relativeMouseY += gamepad.lookDeltaY;
+    }
 
     m_frame.leftMouseButton = buildButtonState(leftMouseButtonHeld, m_previousLeftMouseButtonHeld);
     m_frame.rightMouseButton = buildButtonState(rightMouseButtonHeld, m_previousRightMouseButtonHeld);
@@ -1045,6 +1559,24 @@ void GameInputSystem::suppressMouseButtonsUntilReleased()
     m_previousLeftMouseButtonHeld = false;
     m_previousRightMouseButtonHeld = false;
     m_previousMiddleMouseButtonHeld = false;
+}
+
+void GameInputSystem::setHudScreenState(int state)
+{
+    m_hudScreenState = state;
+}
+
+void GameInputSystem::setMenuScreenActive(bool active)
+{
+    if (m_menuScreenActive == active)
+    {
+        return;
+    }
+
+    m_menuScreenActive = active;
+    m_previousMenuAcceptHeld = false;
+    // The menu screen has its own focus list; a ring left over from the HUD behind it means nothing there.
+    GameplayUiFocus::clearFocus();
 }
 
 void GameInputSystem::guardClicksAfterWindowOpened()

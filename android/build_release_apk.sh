@@ -152,7 +152,8 @@ echo "Release ABIs=${release_abis}"
 echo "Building release APK..."
 (
     cd "${repo_root}"
-    "${script_dir}/gradlew" :app:assembleRelease
+    # OPENYAMM_GRADLE_EXTRA_ARGS lets the caller skip tasks it has already run itself.
+    "${script_dir}/gradlew" :app:assembleRelease ${OPENYAMM_GRADLE_EXTRA_ARGS:-}
 )
 
 if [[ ! -f "${release_apk}" ]]; then

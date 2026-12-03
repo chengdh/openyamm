@@ -73,6 +73,9 @@ def appVersionCode = androidVersionValue(
 android {
     namespace "org.openyamm.android"
     compileSdk 35
+    // Pinned to the build-tools the build image already carries: letting the plugin pick its own default made every
+    // build download that version first, which is both slow and, with the network this machine gets, unreliable.
+    buildToolsVersion "35.0.0"
     ndkVersion "28.2.13676358"
 
     defaultConfig {
@@ -98,7 +101,23 @@ android {
                     "-DOPENYAMM_WINDOW_WIDTH=1280",
                     "-DOPENYAMM_WINDOW_HEIGHT=720",
                     "-DOPENYAMM_HOST_SHADERC=${System.getenv("OPENYAMM_HOST_SHADERC") ?: "${rootDir}/../build/openyamm_shaderc"}",
-                    "-DOPENYAMM_BGFX_DEBUG=${System.getenv("OPENYAMM_BGFX_DEBUG") ?: "OFF"}"
+                    "-DOPENYAMM_BGFX_DEBUG=${System.getenv("OPENYAMM_BGFX_DEBUG") ?: "OFF"}",
+                    "-DFETCHCONTENT_SOURCE_DIR_MONOCYPHER=/work/deps/monocypher",
+                    "-DFETCHCONTENT_SOURCE_DIR_ENET=/work/deps/enet",
+                    "-DFETCHCONTENT_SOURCE_DIR_LUA=/work/deps/lua",
+                    "-DFETCHCONTENT_SOURCE_DIR_FMT=/work/deps/fmt",
+                    "-DFETCHCONTENT_SOURCE_DIR_SPDLOG=/work/deps/spdlog",
+                    "-DFETCHCONTENT_SOURCE_DIR_FREETYPE=/work/deps/freetype",
+                    "-DFETCHCONTENT_SOURCE_DIR_PHYSFS=/work/deps/physfs",
+                    "-DFETCHCONTENT_SOURCE_DIR_YAML-CPP=/work/deps/yaml",
+                    "-DFETCHCONTENT_SOURCE_DIR_IMGUI=/work/deps/imgui",
+                    "-DFETCHCONTENT_SOURCE_DIR_BX=/work/deps/bx",
+                    "-DFETCHCONTENT_SOURCE_DIR_BIMG=/work/deps/bimg",
+                    "-DFETCHCONTENT_SOURCE_DIR_BGFX=/work/deps/bgfx",
+                    "-DFETCHCONTENT_SOURCE_DIR_FFMPEG=/work/deps/ffmpeg",
+                    "-DFETCHCONTENT_SOURCE_DIR_OPENYAMM_ZSTD=/work/deps/zstd",
+                    "-DFETCHCONTENT_SOURCE_DIR_OPENYAMM_ETCPAK=/work/deps/etcpak",
+                    "-DFETCHCONTENT_SOURCE_DIR_OPENYAMM_ETC2COMP=/work/deps/etc2comp"
                 )
             }
         }

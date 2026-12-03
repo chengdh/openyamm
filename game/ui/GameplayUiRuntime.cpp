@@ -3,6 +3,7 @@
 #include "game/render/ActorModelPreview.h"
 #include "game/gameplay/Mm9DialogueSpeaker.h"
 #include "game/ui/GameplayHudGeometry.h"
+#include "game/ui/GameplayUiFocus.h"
 
 #include "engine/BgfxContext.h"
 #include "engine/Localization.h"
@@ -975,6 +976,56 @@ std::optional<std::vector<uint8_t>> GameplayUiRuntime::loadItemIconBitmapPixelsB
         pLoadedTier);
 }
 
+const GameplayUiRuntime::HudBitmapPixels *GameplayUiRuntime::cachedHudBitmapPixels(
+    const std::string &textureName,
+    bool itemIconTransparency)
+{
+    if (textureName.empty() || m_pAssetFileSystem == nullptr)
+    {
+        return nullptr;
+    }
+
+    const std::string key = itemIconTransparency ? textureName + "\x1fitem" : textureName;
+    auto found = m_hudBitmapPixelCache.find(key);
+
+    if (found == m_hudBitmapPixelCache.end())
+    {
+        // The decoders cache the file's bytes, not the pixels they come out as: one decode per question asked. An
+        // item's art is questioned a few thousand times to find the shape it covers, so its pixels are kept here.
+        if (m_hudBitmapPixelCache.size() >= 512 || m_hudBitmapPixelCacheBytes > 64u * 1024u * 1024u)
+        {
+            m_hudBitmapPixelCache.clear();
+            m_hudBitmapPixelCacheBytes = 0;
+        }
+
+        std::optional<HudBitmapPixels> stored;
+        int width = 0;
+        int height = 0;
+        std::optional<std::vector<uint8_t>> pixels = GameplayHudCommon::loadHudBitmapPixelsBgraCached(
+            m_pAssetFileSystem,
+            m_assetLoadCache,
+            textureName,
+            width,
+            height,
+            itemIconTransparency ? GameplayHudBitmapTransparencyMode::ItemIcon
+                                 : GameplayHudBitmapTransparencyMode::HudColorKey);
+
+        if (pixels && width > 0 && height > 0)
+        {
+            HudBitmapPixels decoded = {};
+            decoded.pixels = std::move(*pixels);
+            decoded.width = width;
+            decoded.height = height;
+            m_hudBitmapPixelCacheBytes += decoded.pixels.size();
+            stored = std::move(decoded);
+        }
+
+        found = m_hudBitmapPixelCache.emplace(key, std::move(stored)).first;
+    }
+
+    return found->second ? &*found->second : nullptr;
+}
+
 std::optional<std::vector<uint8_t>> GameplayUiRuntime::loadSpriteBitmapPixelsBgraCached(
     const std::string &textureName,
     int16_t paletteId,
@@ -1741,6 +1792,137 @@ GameplayHudFontLayer GameplayUiRuntime::hudFontMainLayer(const GameplayHudFontHa
 
 void GameplayUiRuntime::addRenderedInspectableHudItem(const GameplayRenderedInspectableHudItem &item)
 {
+    // An item drawn on a screen is something the pad can land on. Everything that shows items - a bag's cells,
+    // a shop's stock, a chest, a workbench - registers them here, so this one call covers them all and the
+    // focus snaps to the item rather than to a point in the list.
+    //
+    // The rectangle an item is drawn in is mostly empty: a warhammer is a thin shaft and a head, a mail shirt is
+    // a body with nothing around it. The ring marks the item, so it follows the art the item covers, and the
+    // pointer the pad pins on that ring's middle then lands on a pixel the item answers on - which is what the
+    // screen needs to see a hover and show the item's description.
+    float focusX = item.x;
+    float focusY = item.y;
+    float focusWidth = item.width;
+    float focusHeight = item.height;
+
+    if (item.textureUsesItemIconTransparency && !item.wholeAreaHits && item.width > 0.0f && item.height > 0.0f
+        && !item.textureName.empty())
+    {
+        // One scan per texture: the shape of a mail shirt does not change between frames, only where it is drawn.
+        struct OpaqueBounds
+        {
+            float left = 0.0f;
+            float top = 0.0f;
+            float right = 1.0f;
+            float bottom = 1.0f;
+        };
+        static std::unordered_map<std::string, OpaqueBounds> boundsByTexture;
+
+        const std::string boundsKey =
+            item.rotatedCounterClockwise ? item.textureName + "\x1frotated" : item.textureName;
+        const auto cached = boundsByTexture.find(boundsKey);
+        OpaqueBounds bounds = {};
+
+        if (cached != boundsByTexture.end())
+        {
+            bounds = cached->second;
+        }
+        else
+        {
+            // 96 steps across an icon is a pixel of it, and now nearly free: the art is sampled from pixels that
+            // have been decoded once instead of decoding the image again for every sample.
+            constexpr int ScanSteps = 96;
+            // A ring smaller than this marks a speck of the art, not the item: fall back to the drawn rectangle.
+            constexpr float MinimumRingedItemSide = 9.0f;
+            const HudBitmapPixels *pArt = cachedHudBitmapPixels(item.textureName, true);
+            bool found = false;
+
+            if (pArt != nullptr && pArt->width > 0 && pArt->height > 0)
+            {
+                const auto isOpaqueAt = [pArt, &item](float normalizedX, float normalizedY)
+                {
+                    float sampleU = normalizedX;
+                    float sampleV = normalizedY;
+
+                    if (item.rotatedCounterClockwise)
+                    {
+                        sampleU = 1.0f - normalizedY;
+                        sampleV = normalizedX;
+                    }
+
+                    const int pixelX = std::clamp(int(sampleU * pArt->width), 0, pArt->width - 1);
+                    const int pixelY = std::clamp(int(sampleV * pArt->height), 0, pArt->height - 1);
+                    const size_t pixelOffset = (static_cast<size_t>(pixelY) * static_cast<size_t>(pArt->width)
+                        + static_cast<size_t>(pixelX)) * 4;
+
+                    return pixelOffset + 3 < pArt->pixels.size() && pArt->pixels[pixelOffset + 3] > 0;
+                };
+
+                for (int stepY = 0; stepY < ScanSteps; ++stepY)
+                {
+                    for (int stepX = 0; stepX < ScanSteps; ++stepX)
+                    {
+                        const float normalizedX = (static_cast<float>(stepX) + 0.5f) / ScanSteps;
+                        const float normalizedY = (static_cast<float>(stepY) + 0.5f) / ScanSteps;
+
+                        if (!isOpaqueAt(normalizedX, normalizedY))
+                        {
+                            continue;
+                        }
+
+                        if (!found)
+                        {
+                            bounds = {normalizedX, normalizedY, normalizedX, normalizedY};
+                            found = true;
+                        }
+                        else
+                        {
+                            bounds.left = std::min(bounds.left, normalizedX);
+                            bounds.top = std::min(bounds.top, normalizedY);
+                            bounds.right = std::max(bounds.right, normalizedX);
+                            bounds.bottom = std::max(bounds.bottom, normalizedY);
+                        }
+                    }
+                }
+            }
+
+            if (!found)
+            {
+                bounds = {};
+            }
+            else
+            {
+                // Back off by half a scan cell so the ring keeps a hair of the art's own edge, and never shrink
+                // a control below something a pad can be seen to sit on.
+                const float cell = 1.0f / ScanSteps;
+                bounds.left = std::max(0.0f, bounds.left - cell);
+                bounds.top = std::max(0.0f, bounds.top - cell);
+                bounds.right = std::min(1.0f, bounds.right + cell);
+                bounds.bottom = std::min(1.0f, bounds.bottom + cell);
+
+                if ((bounds.right - bounds.left) * item.width < MinimumRingedItemSide
+                    || (bounds.bottom - bounds.top) * item.height < MinimumRingedItemSide)
+                {
+                    bounds = {};
+                }
+            }
+
+            boundsByTexture.emplace(boundsKey, bounds);
+        }
+
+        const float normalizedWidth = bounds.right - bounds.left;
+        const float normalizedHeight = bounds.bottom - bounds.top;
+
+        if (normalizedWidth > 0.0f && normalizedHeight > 0.0f)
+        {
+            focusX = item.x + bounds.left * item.width;
+            focusY = item.y + bounds.top * item.height;
+            focusWidth = normalizedWidth * item.width;
+            focusHeight = normalizedHeight * item.height;
+        }
+    }
+
+    GameplayUiFocus::noteInteractiveTarget(focusX, focusY, focusWidth, focusHeight);
     m_renderedInspectableHudItems.push_back(item);
 }
 
@@ -1759,18 +1941,15 @@ bool GameplayUiRuntime::isOpaqueHudPixelAtPoint(const GameplayRenderedInspectabl
 
     int textureWidth = 0;
     int textureHeight = 0;
-    const std::optional<std::vector<uint8_t>> decodedPixels =
-        GameplayHudCommon::loadHudBitmapPixelsBgraCached(
-            m_pAssetFileSystem,
-            m_assetLoadCache,
-            item.textureName,
-            textureWidth,
-            textureHeight,
-            item.textureUsesItemIconTransparency
-                ? GameplayHudBitmapTransparencyMode::ItemIcon
-                : GameplayHudBitmapTransparencyMode::HudColorKey);
+    const HudBitmapPixels *pDecoded = cachedHudBitmapPixels(item.textureName, item.textureUsesItemIconTransparency);
 
-    const std::vector<uint8_t> *pPixels = decodedPixels ? &*decodedPixels : nullptr;
+    if (pDecoded != nullptr)
+    {
+        textureWidth = pDecoded->width;
+        textureHeight = pDecoded->height;
+    }
+
+    const std::vector<uint8_t> *pPixels = pDecoded != nullptr ? &pDecoded->pixels : nullptr;
 
     // Cooked-only art (Obsidian, cook_ui_textures.py) has no image to decode: use the loaded texture's pixels.
     if (pPixels == nullptr && !item.textureUsesItemIconTransparency && ensureHudTextureLoaded(item.textureName))

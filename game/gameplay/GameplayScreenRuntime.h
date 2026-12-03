@@ -470,6 +470,11 @@ public:
         const ResolvedHudLayoutElement &resolved,
         float pointerX,
         float pointerY) const;
+    // A container (scroll view, bag grid, panel behind buttons): measured, never offered to the pad's focus.
+    bool isPointerInsideResolvedRegion(
+        const ResolvedHudLayoutElement &resolved,
+        float pointerX,
+        float pointerY) const;
     const std::string *resolveInteractiveAssetName(
         const HudLayoutElement &layout,
         const ResolvedHudLayoutElement &resolved,

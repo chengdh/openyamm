@@ -716,14 +716,14 @@ void GameplayAlchemyBenchInputController::handleInput(GameplayScreenRuntime &con
                 ? (row > 0 ? row - 1 : 0)
                 : std::min(row + 1, maximumRow);
         }
-        else if (list && context.isPointerInsideResolvedElement(*list, input.pointerX, input.pointerY))
+        else if (list && context.isPointerInsideResolvedRegion(*list, input.pointerX, input.pointerY))
         {
             state.recipeScrollOffset = std::clamp(
                 state.recipeScrollOffset - input.mouseWheelDelta * GameplayAlchemyBenchView::RecipeRowHeight * 3,
                 0.0f,
                 GameplayAlchemyBenchView::maximumRecipeScroll(*model, *list));
         }
-        else if (grid && context.isPointerInsideResolvedElement(*grid, input.pointerX, input.pointerY))
+        else if (grid && context.isPointerInsideResolvedRegion(*grid, input.pointerX, input.pointerY))
         {
             const size_t maximumRow = GameplayAlchemyBenchView::maximumIngredientScrollRow(*model, *grid);
             const size_t row = std::min(state.ingredientScrollRow, maximumRow);

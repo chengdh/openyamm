@@ -1,6 +1,7 @@
 #include "game/ui/HouseShopLedger.h"
 
 #include "game/tables/ItemTable.h"
+#include "game/ui/GameplayUiFocus.h"
 
 #include "engine/Localization.h"
 
@@ -480,7 +481,10 @@ std::vector<Rect> houseShopLedgerChipRects(const HouseShopLedgerLayout &layout, 
             break;
         }
 
-        rects.push_back({x, layout.chipBar.y, chipWidth * s, layout.chipBar.height, s});
+        const Rect rect = {x, layout.chipBar.y, chipWidth * s, layout.chipBar.height, s};
+        // The category chips above a shop's list are focusable too: the pad reaches them without a pointer.
+        GameplayUiFocus::noteInteractiveTarget(rect.x, rect.y, rect.width, rect.height);
+        rects.push_back(rect);
     }
 
     return rects;
@@ -503,9 +507,12 @@ std::vector<HouseShopLedgerRowRect> houseShopLedgerVisibleRows(
 
     for (size_t shown = 0; shown < layout.visibleRows && firstRow + shown < rowCount; ++shown)
     {
-        rows.push_back({firstRow + shown,
-            {layout.list.x, layout.list.y + float(shown) * layout.rowHeight, layout.list.width - scrollbar,
-                layout.rowHeight, layout.list.scale}});
+        const Rect rect = {layout.list.x, layout.list.y + float(shown) * layout.rowHeight,
+            layout.list.width - scrollbar, layout.rowHeight, layout.list.scale};
+        // The pad walks the rows of a shop the same way it walks a conversation's topics: the rectangle is
+        // already computed here, so the focus collects it without a second layout pass.
+        GameplayUiFocus::noteInteractiveTarget(rect.x, rect.y, rect.width, rect.height);
+        rows.push_back({firstRow + shown, rect});
     }
 
     return rows;

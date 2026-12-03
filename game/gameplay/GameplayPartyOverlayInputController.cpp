@@ -2530,7 +2530,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                 ? std::min(1.0f, viewport->height / std::max(1.0f, contentHeight * viewport->scale))
                 : screen.awardVisibleFraction;
             float offset = skillsPage ? screen.skillScrollOffset : float(screen.awardScrollOffset);
-            const bool inside = context.isPointerInsideResolvedElement(*viewport, input.pointerX, input.pointerY);
+            const bool inside = context.isPointerInsideResolvedRegion(*viewport, input.pointerX, input.pointerY);
             if (inside)
             {
                 offset -= input.mouseWheelDelta * (skillsPage ? skillRowHeight * 3 : 1);
@@ -2589,7 +2589,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
         if (grid)
         {
             if (input.mouseWheelDelta != 0.0f
-                && context.isPointerInsideResolvedElement(*grid, input.pointerX, input.pointerY))
+                && context.isPointerInsideResolvedRegion(*grid, input.pointerX, input.pointerY))
             {
                 const int rows = int(std::lround(-input.mouseWheelDelta * 2.0f));
                 GameplayHudOverlaySupport::scrollPouchView(context, screen.inventoryPouch,
@@ -3100,7 +3100,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                     const std::optional<GameplayResolvedHudLayoutElement> panel =
                         resolveLayout("CharacterDollImplantsOverlayPanel");
 
-                    if (panel && context.isPointerInsideResolvedElement(*panel, pointerX, pointerY))
+                    if (panel && context.isPointerInsideResolvedRegion(*panel, pointerX, pointerY))
                     {
                         GameplayCharacterPointerTarget pointerTarget = {};
                         pointerTarget.type = !isReadOnlyAdventurersInnView && context.heldInventoryItem().active
@@ -3289,7 +3289,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                             pDollLayout->width,
                             pDollLayout->height);
 
-                    if (resolvedDoll.has_value() && context.isPointerInsideResolvedElement(*resolvedDoll, pointerX, pointerY))
+                    if (resolvedDoll.has_value() && context.isPointerInsideResolvedRegion(*resolvedDoll, pointerX, pointerY))
                     {
                         GameplayCharacterPointerTarget pointerTarget = {};
                         pointerTarget.type = GameplayCharacterPointerTargetType::DollPanel;
@@ -3307,7 +3307,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                     resolveCharacterInventoryGrid();
 
                 if (resolvedInventoryGrid.has_value()
-                    && context.isPointerInsideResolvedElement(*resolvedInventoryGrid, pointerX, pointerY))
+                    && context.isPointerInsideResolvedRegion(*resolvedInventoryGrid, pointerX, pointerY))
                 {
                     const InventoryBagOverview::Slot slot = GameplayHudOverlaySupport::pouchSlot(
                         context, context.characterScreenReadOnly().inventoryPouch, *shownPouch,
@@ -3350,7 +3350,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                     resolveCharacterInventoryGrid();
 
                 if (resolvedInventoryGrid.has_value()
-                    && context.isPointerInsideResolvedElement(*resolvedInventoryGrid, pointerX, pointerY))
+                    && context.isPointerInsideResolvedRegion(*resolvedInventoryGrid, pointerX, pointerY))
                 {
                     const int firstBag = InventoryBagOverview::firstBag(*pActiveCharacter);
 
@@ -3398,7 +3398,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
                     resolveCharacterInventoryGrid();
 
                 if (resolvedInventoryGrid.has_value()
-                    && context.isPointerInsideResolvedElement(*resolvedInventoryGrid, pointerX, pointerY))
+                    && context.isPointerInsideResolvedRegion(*resolvedInventoryGrid, pointerX, pointerY))
                 {
                     const float cellWidth =
                         resolvedInventoryGrid->width / static_cast<float>(Character::InventoryWidth);
@@ -3444,7 +3444,7 @@ void GameplayPartyOverlayInputController::handleCharacterOverlayInput(
             {
                 const std::optional<GameplayResolvedHudLayoutElement> viewport =
                     context.resolveHudLayoutElement("CharacterSkillsViewport", screenWidth, screenHeight, 0, 0);
-                if (!viewport || !context.isPointerInsideResolvedElement(*viewport, pointerX, pointerY))
+                if (!viewport || !context.isPointerInsideResolvedRegion(*viewport, pointerX, pointerY))
                 {
                     return {};
                 }

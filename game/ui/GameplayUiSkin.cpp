@@ -2,6 +2,7 @@
 #include "game/ui/GameplayHudGeometry.h"
 #include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
+#include "game/ui/GameplayUiFocus.h"
 
 #include <algorithm>
 #include <array>
@@ -274,6 +275,10 @@ void renderButton(GameplayScreenRuntime &context, const std::string &id, int wid
         return;
     }
     const GameplayInputFrame *pInput = context.currentGameplayInputFrame();
+    if (enabled)
+    {
+        GameplayUiFocus::noteInteractiveTarget(rect->x, rect->y, rect->width, rect->height);
+    }
     const bool hover = enabled && pInput != nullptr
         && GameplayHudCommon::isPointerInsideResolvedElement(*rect, pInput->pointerX, pInput->pointerY);
     const bool pressed = hover && pInput->leftMouseButton.held;

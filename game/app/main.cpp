@@ -545,6 +545,9 @@ int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
                                                  savedSettings().keepModifiedPacks, std::cout);
     }
 
+#if !defined(__ANDROID__)
+    // The diagnostics harness is built for desktop only (game/CMakeLists.txt leaves its translation unit out of
+    // the handheld build), so its commands are answered only there.
     if ((arguments.size() == 3 || arguments.size() == 4) && arguments[0] == "--headless-open-event")
     {
         const std::string mapFileName = arguments[1];
@@ -824,6 +827,7 @@ int runGame(int argc, char **argv, OpenYAMM::Engine::LogFile &logFile)
             static_cast<size_t>(parsedActorIndex),
             arguments[3]);
     }
+#endif
 
     // A headless command none of the above takes (unknown, or the wrong number of arguments).
     if (!arguments.empty())

@@ -7,6 +7,7 @@
 #include "game/maps/MapIdentity.h"
 #include "game/render/TextureFiltering.h"
 #include "game/StringUtils.h"
+#include "game/ui/GameplayUiFocus.h"
 
 #include <yaml-cpp/yaml.h>
 
@@ -646,6 +647,22 @@ std::optional<GameplayResolvedHudLayoutElement> GameplayHudCommon::resolveHudLay
 }
 
 bool GameplayHudCommon::isPointerInsideResolvedElement(
+    const GameplayResolvedHudLayoutElement &resolved,
+    float pointerX,
+    float pointerY)
+{
+    // Every control of every screen asks this to know whether the pointer is over it, so this is also where the
+    // pad learns what it can land on: the rectangle is already here, and the alternative - a second layout pass
+    // per screen - would drift from the one that draws.
+    GameplayUiFocus::noteTarget(resolved.x, resolved.y, resolved.width, resolved.height);
+
+    return pointerX >= resolved.x
+        && pointerX < resolved.x + resolved.width
+        && pointerY >= resolved.y
+        && pointerY < resolved.y + resolved.height;
+}
+
+bool GameplayHudCommon::isPointerInsideResolvedRegion(
     const GameplayResolvedHudLayoutElement &resolved,
     float pointerX,
     float pointerY)
