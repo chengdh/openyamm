@@ -119,6 +119,13 @@ private:
     std::array<bool, GamepadButtonCount> m_gamepadSpentInPlay = {};
     std::array<bool, GamepadButtonCount> m_gamepadSpentInCursor = {};
     bool m_gamepadCursorWasActive = false;
+    // Tap/hold tracking for the RB and Start action layers and the L3+R3 command wheel.
+    GamepadModifierState m_gamepadModifierState;
+    int m_gamepadCommandWheelSelection = 0;
+    bool m_gamepadPreviousWheelAccept = false;
+    bool m_gamepadPreviousWheelDismiss = false;
+    int m_gamepadWheelStep = 0;
+    uint64_t m_gamepadWheelNextRepeatNanoseconds = 0;
     // A finger on the screen moves the pointer too; it wins over the pad for that frame.
     bool m_mobilePointerFromTouch = false;
     std::optional<std::array<float, 2>> m_mobilePointerPosition;

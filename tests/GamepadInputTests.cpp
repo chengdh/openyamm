@@ -395,3 +395,109 @@ TEST_CASE("the menu pointer has its own sensitivity")
     const GamepadFrameResult gameplay = mapGamepadFrame(state, settings, 0.25f, false);
     CHECK(gameplay.lookDeltaX == doctest::Approx(GamepadLookPixelsPerSecond * 1.0f * 0.25f));
 }
+
+TEST_CASE("a shoulder tap keeps its base action but a hold opens its layer")
+{
+    GamepadSettings settings = {};
+    GamepadState state = connectedState();
+    GamepadModifierState modifier = {};
+    const float dt = 1.0f / 60.0f;
+    const size_t rightShoulder = gamepadButtonIndex(GamepadButton::RightShoulder);
+
+    state.buttons[rightShoulder] = true;
+    GamepadFrameResult frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    CHECK(frame.activeLayer == GamepadLayer::Base);
+    CHECK(frame.actionHeld[keyboardActionIndex(KeyboardAction::CharCycle)]);
+
+    for (int i = 0; i < 20; ++i)
+    {
+        frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    }
+
+    CHECK(frame.activeLayer == GamepadLayer::Function);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::CharCycle)]);
+
+    state.buttons[rightShoulder] = false;
+    frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    CHECK(frame.activeLayer == GamepadLayer::Base);
+}
+
+TEST_CASE("the function layer reaches the map and the quick spells")
+{
+    GamepadSettings settings = {};
+    GamepadState state = connectedState();
+    GamepadModifierState modifier = {};
+    const float dt = 1.0f / 60.0f;
+    const size_t rightShoulder = gamepadButtonIndex(GamepadButton::RightShoulder);
+
+    state.buttons[rightShoulder] = true;
+
+    for (int i = 0; i < 20; ++i)
+    {
+        mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    }
+
+    state.buttons[gamepadButtonIndex(GamepadButton::North)] = true;
+    const GamepadFrameResult frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    CHECK(frame.actionHeld[keyboardActionIndex(KeyboardAction::MapBook)]);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::Cast)]);
+
+    CHECK(settings.action(GamepadButton::South, GamepadLayer::Function) == KeyboardAction::QuickSpell1);
+    CHECK(settings.action(GamepadButton::East, GamepadLayer::Function) == KeyboardAction::QuickSpell2);
+    CHECK(settings.action(GamepadButton::West, GamepadLayer::Function) == KeyboardAction::QuickSpell3);
+    CHECK(settings.action(GamepadButton::LeftShoulder, GamepadLayer::Function) == KeyboardAction::QuickSpell4);
+}
+
+TEST_CASE("holding Start opens the system layer instead of Escape")
+{
+    GamepadSettings settings = {};
+    GamepadState state = connectedState();
+    GamepadModifierState modifier = {};
+    const float dt = 1.0f / 60.0f;
+    const size_t start = gamepadButtonIndex(GamepadButton::Start);
+
+    state.buttons[start] = true;
+    GamepadFrameResult frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    CHECK(frame.escapeHeld);
+
+    for (int i = 0; i < 20; ++i)
+    {
+        frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    }
+
+    CHECK(frame.activeLayer == GamepadLayer::System);
+    CHECK_FALSE(frame.escapeHeld);
+    CHECK(settings.action(GamepadButton::South, GamepadLayer::System) == KeyboardAction::QuickSave);
+    CHECK(settings.action(GamepadButton::East, GamepadLayer::System) == KeyboardAction::QuickLoad);
+}
+
+TEST_CASE("cursor mode never opens an action layer")
+{
+    GamepadSettings settings = {};
+    GamepadState state = connectedState();
+    GamepadModifierState modifier = {};
+    const size_t rightShoulder = gamepadButtonIndex(GamepadButton::RightShoulder);
+
+    state.buttons[rightShoulder] = true;
+
+    for (int i = 0; i < 40; ++i)
+    {
+        mapGamepadFrame(state, settings, 1.0f / 60.0f, true, nullptr, &modifier);
+    }
+
+    const GamepadFrameResult frame = mapGamepadFrame(state, settings, 1.0f / 60.0f, true, nullptr, &modifier);
+    CHECK(frame.activeLayer == GamepadLayer::Base);
+    CHECK_FALSE(modifier.commandWheelOpen);
+}
+
+TEST_CASE("the command wheel enumerates every keyboard action")
+{
+    // The wheel addresses actions by their enum index, so its index space must be exactly 0..Count-1.
+    for (size_t index = 0; index < KeyboardActionCount; ++index)
+    {
+        CHECK(keyboardActionIndex(static_cast<KeyboardAction>(index)) == index);
+    }
+
+    GamepadSettings settings = {};
+    CHECK(settings.commandWheelEnabled);
+}

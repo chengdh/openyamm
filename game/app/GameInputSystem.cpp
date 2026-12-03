@@ -1167,7 +1167,61 @@ void GameInputSystem::updateFromEngineInput(
         const GamepadFrameResult gamepad = mapGamepadFrame(m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds,
                                                           gamepadCursorMode,
                                                           gamepadCursorMode ? &m_gamepadSpentInCursor
-                                                                            : &m_gamepadSpentInPlay);
+                                                                            : &m_gamepadSpentInPlay,
+                                                          &m_gamepadModifierState);
+
+        // The command wheel is the pad's route to every keyboard action. While it is up the pad is a menu: the
+        // D-pad walks the list, A fires the highlighted action, B or Start dismiss. Nothing else reaches gameplay.
+        m_frame.gamepadCommandWheelActive = gamepad.commandWheelOpen;
+        m_frame.gamepadCommandWheelSelection = m_gamepadCommandWheelSelection;
+
+        if (gamepad.commandWheelOpen)
+        {
+            const int actionCount = static_cast<int>(KeyboardActionCount);
+            const int step = (gamepad.navigateUp ? -1 : 0) + (gamepad.navigateDown ? 1 : 0);
+
+            if (step != m_gamepadWheelStep)
+            {
+                m_gamepadWheelStep = step;
+
+                if (step != 0)
+                {
+                    m_gamepadCommandWheelSelection =
+                        (m_gamepadCommandWheelSelection + step + actionCount) % actionCount;
+                    m_gamepadWheelNextRepeatNanoseconds = gamepadFrameTickNanoseconds
+                        + static_cast<uint64_t>(
+                            std::max(settings.gamepad.cursorRepeatDelaySeconds, 0.0f) * 1.0e9f);
+                }
+            }
+            else if (step != 0 && gamepadFrameTickNanoseconds >= m_gamepadWheelNextRepeatNanoseconds)
+            {
+                m_gamepadCommandWheelSelection = (m_gamepadCommandWheelSelection + step + actionCount) % actionCount;
+                m_gamepadWheelNextRepeatNanoseconds = gamepadFrameTickNanoseconds
+                    + static_cast<uint64_t>(
+                        std::max(settings.gamepad.cursorRepeatIntervalSeconds, 0.01f) * 1.0e9f);
+            }
+
+            if (gamepad.cursorLeftHeld && !m_gamepadPreviousWheelAccept)
+            {
+                actionHeld[keyboardActionIndex(static_cast<KeyboardAction>(m_gamepadCommandWheelSelection))] = true;
+                m_gamepadModifierState.commandWheelOpen = false;
+                m_gamepadWheelStep = 0;
+            }
+            m_gamepadPreviousWheelAccept = gamepad.cursorLeftHeld;
+
+            if (gamepad.escapeHeld && !m_gamepadPreviousWheelDismiss)
+            {
+                m_gamepadModifierState.commandWheelOpen = false;
+                m_gamepadWheelStep = 0;
+            }
+            m_gamepadPreviousWheelDismiss = gamepad.escapeHeld;
+        }
+        else
+        {
+            m_gamepadPreviousWheelAccept = false;
+            m_gamepadPreviousWheelDismiss = false;
+            m_gamepadWheelStep = 0;
+        }
 
         {
             // A press that changes the screen belongs to the screen that saw it go down. Waiting for the next
@@ -1184,8 +1238,11 @@ void GameInputSystem::updateFromEngineInput(
                     continue;
                 }
 
-                const KeyboardAction action = settings.gamepad.action(definition.button);
-                bool spent = action == GamepadMenuAction;
+                const KeyboardAction action = settings.gamepad.action(definition.button, gamepad.activeLayer);
+                bool spent = action == GamepadMenuAction
+                    || (gamepad.activeLayer == GamepadLayer::Function
+                        && definition.button == GamepadButton::RightShoulder)
+                    || (gamepad.activeLayer == GamepadLayer::System && definition.button == GamepadButton::Start);
 
                 if (!spent && gamepadCursorMode
                     && (definition.button == GamepadButton::East || definition.button == GamepadButton::Back))
@@ -1478,7 +1535,11 @@ void GameInputSystem::updateFromEngineInput(
             m_gamepadCursorStepMask = 0;
         }
 
-        if (gamepad.escapeHeld)
+        // Dismissing the wheel with B must not also open the pause menu behind it. Keep the latch held until
+        // the button is let go, the same way a screen change spends the press that caused it.
+        const bool wheelDismissed = gamepad.commandWheelOpen && gamepad.escapeHeld;
+
+        if (gamepad.escapeHeld && !wheelDismissed)
         {
             m_frame.keyboardHeld[SDL_SCANCODE_ESCAPE] = true;
 
@@ -1488,7 +1549,7 @@ void GameInputSystem::updateFromEngineInput(
             }
         }
 
-        m_previousGamepadEscapeHeld = gamepad.escapeHeld;
+        m_previousGamepadEscapeHeld = gamepad.escapeHeld || wheelDismissed;
 
         for (const KeyboardBindingDefinition &definition : keyboardBindingDefinitions())
         {

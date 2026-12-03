@@ -262,6 +262,8 @@ void GameplayUiOverlayOrchestrator::renderStandardOverlays(
             height,
             config.renderGameplayMouseLookOverlay);
         recordStage(&GameplayUiOverlayFramePerformanceDiagnostics::mouseLookNanoseconds);
+        // On top of every HUD overlay: the wheel owns the pad while it is up, so nothing should draw over it.
+        GameplayDebugOverlayRenderer::renderGamepadCommandWheel(overlayContext, width, height);
 
         finishDiagnostics();
         return;

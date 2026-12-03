@@ -1,6 +1,8 @@
 #include "game/ui/GameplayDebugOverlayRenderer.h"
 
 #include "game/events/EventDialogContent.h"
+#include "game/app/KeyboardBindings.h"
+#include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
 
 #include <bgfx/bgfx.h>
@@ -73,6 +75,47 @@ void GameplayDebugOverlayRenderer::renderEventDialogPanel(GameplayScreenRuntime 
         }
 
         const uint8_t color = !action.enabled ? 0x08 : (isSelected ? 0x2f : 0x0f);
+        renderCenteredDebugTextLine(textColumns, row++, color, line);
+    }
+}
+
+void GameplayDebugOverlayRenderer::renderGamepadCommandWheel(GameplayScreenRuntime &context, int width, int height)
+{
+    const GameplayInputFrame *pInput = context.currentGameplayInputFrame();
+
+    if (pInput == nullptr || !pInput->gamepadCommandWheelActive || width <= 0 || height <= 0)
+    {
+        return;
+    }
+
+    const int textColumns = std::max(80, width / DebugTextCellWidthPixels);
+    const int textRows = std::max(25, height / DebugTextCellHeightPixels);
+    const int firstRow = std::max(1, (textRows - 16) / 2);
+
+    renderCenteredDebugTextLine(textColumns, firstRow, 0x1f, "Gamepad commands");
+    renderCenteredDebugTextLine(textColumns, firstRow + 1, 0x0f, "D-pad: select   A: run   B/Start: close");
+    renderCenteredDebugTextLine(textColumns, firstRow + 2, 0x08, "All keyboard actions are reachable here");
+
+    const int actionCount = static_cast<int>(KeyboardActionCount);
+    const int selection = std::clamp(pInput->gamepadCommandWheelSelection, 0, actionCount - 1);
+    constexpr int HalfWindow = 5;
+    int row = firstRow + 4;
+
+    for (int offset = -HalfWindow; offset <= HalfWindow; ++offset)
+    {
+        const int index = selection + offset;
+
+        if (index < 0 || index >= actionCount)
+        {
+            ++row;
+            continue;
+        }
+
+        const KeyboardAction action = static_cast<KeyboardAction>(index);
+        const std::string label(keyboardBindingDefinition(action).label);
+        std::string line = index == selection ? "> " : "  ";
+        line += std::to_string(index + 1) + ". " + label;
+        const uint8_t color = index == selection ? 0x2f : 0x0f;
         renderCenteredDebugTextLine(textColumns, row++, color, line);
     }
 }

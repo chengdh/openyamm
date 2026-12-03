@@ -2111,11 +2111,50 @@ std::optional<GameSettings> parseGameSettingsDocument(const IniDocument &documen
         parseFloatValue(*value, parsed);
     }
 
+    if (const std::optional<std::string> value = getIniValue(document, "gamepad", "modifier_hold"))
+    {
+        float parsed = settings.gamepad.modifierHoldSeconds;
+
+        if (parseFloatValue(*value, parsed))
+        {
+            settings.gamepad.modifierHoldSeconds = std::clamp(parsed, 0.05f, 1.0f);
+        }
+    }
+
+    if (const std::optional<std::string> value = getIniValue(document, "gamepad", "command_wheel_hold"))
+    {
+        float parsed = settings.gamepad.commandWheelHoldSeconds;
+
+        if (parseFloatValue(*value, parsed))
+        {
+            settings.gamepad.commandWheelHoldSeconds = std::clamp(parsed, 0.1f, 2.0f);
+        }
+    }
+
+    if (const std::optional<std::string> value = getIniValue(document, "gamepad", "command_wheel"))
+    {
+        parseBoolValue(*value, settings.gamepad.commandWheelEnabled);
+    }
+
     for (const GamepadButtonDefinition &definition : gamepadButtonDefinitions())
     {
-        if (const std::optional<std::string> value = getIniValue(document, "gamepad", std::string(definition.iniKey)))
+        const std::string key(definition.iniKey);
+
+        if (const std::optional<std::string> value = getIniValue(document, "gamepad", key))
         {
             settings.gamepad.setAction(definition.button, parseGamepadActionName(trimCopy(*value)));
+        }
+
+        if (const std::optional<std::string> value = getIniValue(document, "gamepad", "fn_" + key))
+        {
+            settings.gamepad.setAction(
+                definition.button, GamepadLayer::Function, parseGamepadActionName(trimCopy(*value)));
+        }
+
+        if (const std::optional<std::string> value = getIniValue(document, "gamepad", "sys_" + key))
+        {
+            settings.gamepad.setAction(
+                definition.button, GamepadLayer::System, parseGamepadActionName(trimCopy(*value)));
         }
     }
 
@@ -2878,10 +2917,19 @@ std::vector<SettingsEntry> serializeGameSettings(const GameSettings &settings)
     serializer.add("look_sensitivity", std::clamp(settings.gamepad.lookSensitivity, 0.0f, 10.0f));
     serializer.add("cursor_sensitivity", std::clamp(settings.gamepad.cursorSensitivity, 0.0f, 10.0f));
     serializer.add("invert_look_y", boolValue(settings.gamepad.invertLookY));
+    serializer.add("modifier_hold", std::clamp(settings.gamepad.modifierHoldSeconds, 0.05f, 1.0f));
+    serializer.add("command_wheel_hold", std::clamp(settings.gamepad.commandWheelHoldSeconds, 0.1f, 2.0f));
+    serializer.add("command_wheel", boolValue(settings.gamepad.commandWheelEnabled));
 
     for (const GamepadButtonDefinition &definition : gamepadButtonDefinitions())
     {
         serializer.add(definition.iniKey, gamepadActionName(settings.gamepad.action(definition.button)));
+        serializer.add(
+            "fn_" + std::string(definition.iniKey),
+            gamepadActionName(settings.gamepad.action(definition.button, GamepadLayer::Function)));
+        serializer.add(
+            "sys_" + std::string(definition.iniKey),
+            gamepadActionName(settings.gamepad.action(definition.button, GamepadLayer::System)));
     }
 
     serializer.section("video");

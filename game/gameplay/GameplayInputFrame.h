@@ -57,6 +57,9 @@ struct GameplayInputFrame
     std::array<bool, SDL_SCANCODE_COUNT> keyboardHeld = {};
     std::array<uint16_t, SDL_SCANCODE_COUNT> keyboardPressCounts = {};
     std::array<GameplayButtonInputState, KeyboardActionCount> actions = {};
+    // The gamepad's catch-all command wheel. Its renderer reads these; the wheel owns the D-pad while active.
+    bool gamepadCommandWheelActive = false;
+    int gamepadCommandWheelSelection = 0;
 
     const bool *keyboardState() const
     {

@@ -99,16 +99,69 @@ const std::array<GamepadButtonDefinition, GamepadButtonCount> &gamepadButtonDefi
     return GamepadButtons;
 }
 
-std::array<KeyboardAction, GamepadButtonCount> createDefaultGamepadActions()
+namespace
+{
+std::array<KeyboardAction, GamepadButtonCount> blankGamepadActions()
 {
     std::array<KeyboardAction, GamepadButtonCount> actions = {};
     actions.fill(GamepadUnboundAction);
+    return actions;
+}
+} // namespace
+
+std::array<KeyboardAction, GamepadButtonCount> createDefaultGamepadActions()
+{
+    std::array<KeyboardAction, GamepadButtonCount> actions = blankGamepadActions();
 
     for (const GamepadButtonDefinition &definition : GamepadButtons)
     {
         actions[gamepadButtonIndex(definition.button)] = definition.defaultAction;
     }
 
+    return actions;
+}
+
+// Holding RB turns the face buttons into the spell wheel and the D-pad into the view controls. The layer is off in
+// cursor mode, so none of this can be read while a menu owns the D-pad.
+std::array<KeyboardAction, GamepadButtonCount> createDefaultFunctionActions()
+{
+    std::array<KeyboardAction, GamepadButtonCount> actions = blankGamepadActions();
+    actions[gamepadButtonIndex(GamepadButton::South)] = KeyboardAction::QuickSpell1;
+    actions[gamepadButtonIndex(GamepadButton::East)] = KeyboardAction::QuickSpell2;
+    actions[gamepadButtonIndex(GamepadButton::West)] = KeyboardAction::QuickSpell3;
+    actions[gamepadButtonIndex(GamepadButton::LeftShoulder)] = KeyboardAction::QuickSpell4;
+    actions[gamepadButtonIndex(GamepadButton::North)] = KeyboardAction::MapBook;
+    actions[gamepadButtonIndex(GamepadButton::Back)] = KeyboardAction::Rest;
+    actions[gamepadButtonIndex(GamepadButton::DpadUp)] = KeyboardAction::LookUp;
+    actions[gamepadButtonIndex(GamepadButton::DpadDown)] = KeyboardAction::LookDown;
+    actions[gamepadButtonIndex(GamepadButton::DpadLeft)] = KeyboardAction::CenterView;
+    actions[gamepadButtonIndex(GamepadButton::DpadRight)] = KeyboardAction::ZoomIn;
+    actions[gamepadButtonIndex(GamepadButton::LeftTrigger)] = KeyboardAction::ZoomOut;
+    actions[gamepadButtonIndex(GamepadButton::RightTrigger)] = KeyboardAction::Land;
+    actions[gamepadButtonIndex(GamepadButton::LeftStick)] = KeyboardAction::AutoWalk;
+    actions[gamepadButtonIndex(GamepadButton::RightStick)] = KeyboardAction::QuickRef;
+    return actions;
+}
+
+// Holding Start turns the pad into the system panel: save/load, statistics, formation and the speed controls.
+std::array<KeyboardAction, GamepadButtonCount> createDefaultSystemActions()
+{
+    std::array<KeyboardAction, GamepadButtonCount> actions = blankGamepadActions();
+    actions[gamepadButtonIndex(GamepadButton::South)] = KeyboardAction::QuickSave;
+    actions[gamepadButtonIndex(GamepadButton::East)] = KeyboardAction::QuickLoad;
+    actions[gamepadButtonIndex(GamepadButton::West)] = KeyboardAction::Statistics;
+    actions[gamepadButtonIndex(GamepadButton::North)] = KeyboardAction::PartyFormation;
+    actions[gamepadButtonIndex(GamepadButton::LeftShoulder)] = KeyboardAction::DoubleSpeed;
+    actions[gamepadButtonIndex(GamepadButton::RightShoulder)] = KeyboardAction::CursorMode;
+    actions[gamepadButtonIndex(GamepadButton::Back)] = KeyboardAction::History;
+    actions[gamepadButtonIndex(GamepadButton::DpadUp)] = KeyboardAction::ZoomIn;
+    actions[gamepadButtonIndex(GamepadButton::DpadDown)] = KeyboardAction::ZoomOut;
+    actions[gamepadButtonIndex(GamepadButton::DpadLeft)] = KeyboardAction::CenterView;
+    actions[gamepadButtonIndex(GamepadButton::DpadRight)] = KeyboardAction::Land;
+    actions[gamepadButtonIndex(GamepadButton::LeftTrigger)] = KeyboardAction::LookUp;
+    actions[gamepadButtonIndex(GamepadButton::RightTrigger)] = KeyboardAction::LookDown;
+    actions[gamepadButtonIndex(GamepadButton::LeftStick)] = KeyboardAction::AutoWalk;
+    actions[gamepadButtonIndex(GamepadButton::RightStick)] = KeyboardAction::QuickRef;
     return actions;
 }
 
@@ -158,7 +211,8 @@ GamepadFrameResult mapGamepadFrame(
     const GamepadSettings &settings,
     float deltaSeconds,
     bool cursorMode,
-    const std::array<bool, GamepadButtonCount> *pBlockedButtons)
+    const std::array<bool, GamepadButtonCount> *pBlockedButtons,
+    GamepadModifierState *pModifierState)
 {
     GamepadFrameResult result = {};
 
@@ -166,6 +220,80 @@ GamepadFrameResult mapGamepadFrame(
     {
         return result;
     }
+
+    GamepadLayer layer = GamepadLayer::Base;
+    bool wheelOpen = false;
+
+    if (pModifierState != nullptr)
+    {
+        GamepadModifierState &mod = *pModifierState;
+
+        if (!cursorMode)
+        {
+            for (size_t index = 0; index < GamepadButtonCount; ++index)
+            {
+                mod.heldSeconds[index] = state.buttons[index] && mod.previousButtons[index]
+                    ? mod.heldSeconds[index] + deltaSeconds
+                    : 0.0f;
+            }
+
+            const float holdSeconds = std::max(settings.modifierHoldSeconds, 0.05f);
+            const size_t rightShoulder = gamepadButtonIndex(GamepadButton::RightShoulder);
+            const size_t start = gamepadButtonIndex(GamepadButton::Start);
+
+            // RB is short-press character cycle, long-press the function layer; Start is short-press menu,
+            // long-press the system layer. A held modifier suppresses its own Base action (see the loop below).
+            if (state.buttons[rightShoulder] && mod.heldSeconds[rightShoulder] >= holdSeconds)
+            {
+                layer = GamepadLayer::Function;
+            }
+            else if (state.buttons[start] && mod.heldSeconds[start] >= holdSeconds)
+            {
+                layer = GamepadLayer::System;
+            }
+
+            if (settings.commandWheelEnabled)
+            {
+                const size_t leftStick = gamepadButtonIndex(GamepadButton::LeftStick);
+                const size_t rightStick = gamepadButtonIndex(GamepadButton::RightStick);
+                const float wheelSeconds = std::max(settings.commandWheelHoldSeconds, 0.1f);
+
+                if (state.buttons[leftStick] && state.buttons[rightStick]
+                    && mod.heldSeconds[leftStick] >= wheelSeconds && mod.heldSeconds[rightStick] >= wheelSeconds)
+                {
+                    if (!mod.commandWheelLatch)
+                    {
+                        mod.commandWheelOpen = !mod.commandWheelOpen;
+                        mod.commandWheelLatch = true;
+                    }
+                }
+                else
+                {
+                    mod.commandWheelLatch = false;
+                }
+            }
+            else
+            {
+                mod.commandWheelOpen = false;
+            }
+
+            wheelOpen = mod.commandWheelOpen;
+            mod.layer = layer;
+        }
+        else
+        {
+            // A menu owns the D-pad and A/B/Back; layers and the wheel would fight its focus navigation.
+            mod.layer = GamepadLayer::Base;
+            mod.commandWheelOpen = false;
+            mod.commandWheelLatch = false;
+            mod.heldSeconds.fill(0.0f);
+        }
+
+        mod.previousButtons = state.buttons;
+    }
+
+    result.activeLayer = layer;
+    result.commandWheelOpen = wheelOpen;
 
     const float deadzone = std::clamp(settings.deadzone, 0.0f, 0.95f);
     const auto hold =
@@ -222,7 +350,8 @@ GamepadFrameResult mapGamepadFrame(
             continue;
         }
 
-        if (cursorMode)
+        // The command wheel borrows the menu's button grammar: D-pad walks its list, A picks, B/Start back out.
+        if (cursorMode || wheelOpen)
         {
             if (definition.button == GamepadButton::South)
             {
@@ -267,9 +396,17 @@ GamepadFrameResult mapGamepadFrame(
                 result.navigateRight = true;
                 continue;
             }
+
+            if (wheelOpen)
+            {
+                // While the wheel owns the pad, no other button leaks into gameplay.
+                continue;
+            }
         }
 
-        hold(settings.action(definition.button));
+        // In a layer the modifier itself is unbound in that layer's table, so holding RB open never repeats
+        // character cycle and holding Start never keeps firing Escape. A short press stays in Base and does.
+        hold(settings.action(definition.button, layer));
     }
 
     result.movementActive =
@@ -282,7 +419,11 @@ GamepadFrameResult mapGamepadFrame(
     const float rightX = applyDeadzone(state.rightX, deadzone);
     const float rightY = applyDeadzone(state.rightY, deadzone);
 
-    if (cursorMode)
+    if (wheelOpen)
+    {
+        // The wheel is walked with the D-pad; the stick must not turn the camera behind it.
+    }
+    else if (cursorMode)
     {
         const float cursorScale = GamepadCursorPixelsPerSecond * std::max(settings.cursorSensitivity, 0.0f)
             * std::max(deltaSeconds, 0.0f);

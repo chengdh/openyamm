@@ -36,6 +36,17 @@ enum class GamepadButton : uint8_t
 
 constexpr size_t GamepadButtonCount = static_cast<size_t>(GamepadButton::Count);
 
+// The pad has 16 buttons but the game has 80+ keyboard actions. A button can therefore mean more than one action:
+// Base is what a plain press has always meant, Function is reached by holding RB, System by holding Start. The
+// command wheel (see GamepadCommandWheel) is the final catch-all so every action has a reachable path.
+enum class GamepadLayer : uint8_t
+{
+    Base = 0,
+    Function,
+    System,
+    Count
+};
+
 // Sentinel for a button that drives no action.
 constexpr KeyboardAction GamepadUnboundAction = KeyboardAction::Count;
 
@@ -62,6 +73,8 @@ struct GamepadButtonDefinition
 size_t gamepadButtonIndex(GamepadButton button);
 const std::array<GamepadButtonDefinition, GamepadButtonCount> &gamepadButtonDefinitions();
 std::array<KeyboardAction, GamepadButtonCount> createDefaultGamepadActions();
+std::array<KeyboardAction, GamepadButtonCount> createDefaultFunctionActions();
+std::array<KeyboardAction, GamepadButtonCount> createDefaultSystemActions();
 
 // Action names are the [input] ini keys ("attack", "cast_ready", ...), "menu" (Escape) or "none".
 KeyboardAction parseGamepadActionName(const std::string &name);
@@ -82,6 +95,13 @@ struct GamepadSettings
     float cursorRepeatIntervalSeconds = 0.09f;
     bool invertLookY = false;
     std::array<KeyboardAction, GamepadButtonCount> actions = createDefaultGamepadActions();
+    std::array<KeyboardAction, GamepadButtonCount> functionActions = createDefaultFunctionActions();
+    std::array<KeyboardAction, GamepadButtonCount> systemActions = createDefaultSystemActions();
+    // A shoulder pressed for less than this still fires its Base action; holding it opens the layer instead.
+    float modifierHoldSeconds = 0.18f;
+    bool commandWheelEnabled = true;
+    // L3+R3 held this long toggles the wheel that reaches every keyboard action.
+    float commandWheelHoldSeconds = 0.4f;
 
     KeyboardAction action(GamepadButton button) const
     {
@@ -91,6 +111,34 @@ struct GamepadSettings
     void setAction(GamepadButton button, KeyboardAction action)
     {
         actions[gamepadButtonIndex(button)] = action;
+    }
+
+    const std::array<KeyboardAction, GamepadButtonCount> &layerActions(GamepadLayer layer) const
+    {
+        return layer == GamepadLayer::Function ? functionActions
+            : layer == GamepadLayer::System   ? systemActions
+                                              : actions;
+    }
+
+    KeyboardAction action(GamepadButton button, GamepadLayer layer) const
+    {
+        return layerActions(layer)[gamepadButtonIndex(button)];
+    }
+
+    void setAction(GamepadButton button, GamepadLayer layer, KeyboardAction value)
+    {
+        if (layer == GamepadLayer::Function)
+        {
+            functionActions[gamepadButtonIndex(button)] = value;
+        }
+        else if (layer == GamepadLayer::System)
+        {
+            systemActions[gamepadButtonIndex(button)] = value;
+        }
+        else
+        {
+            actions[gamepadButtonIndex(button)] = value;
+        }
     }
 };
 
@@ -124,6 +172,20 @@ struct GamepadFrameResult
     bool navigateDown = false;
     // Escape is held by a button bound to the menu action, or by Back while in cursor mode.
     bool escapeHeld = false;
+    // Which action table produced actionHeld this frame, and whether the command wheel is showing.
+    GamepadLayer activeLayer = GamepadLayer::Base;
+    bool commandWheelOpen = false;
+};
+
+// State the pure mapper needs between frames to tell a tap from a hold. The input system owns one instance and
+// hands it to mapGamepadFrame; a nullptr keeps the old pure behaviour for the tests.
+struct GamepadModifierState
+{
+    std::array<bool, GamepadButtonCount> previousButtons = {};
+    std::array<float, GamepadButtonCount> heldSeconds = {};
+    GamepadLayer layer = GamepadLayer::Base;
+    bool commandWheelOpen = false;
+    bool commandWheelLatch = false;
 };
 
 // Pure mapping from pad state to gameplay actions and look motion for one frame.
@@ -137,7 +199,8 @@ GamepadFrameResult mapGamepadFrame(
     const GamepadSettings &settings,
     float deltaSeconds,
     bool cursorMode = false,
-    const std::array<bool, GamepadButtonCount> *pBlockedButtons = nullptr);
+    const std::array<bool, GamepadButtonCount> *pBlockedButtons = nullptr,
+    GamepadModifierState *pModifierState = nullptr);
 
 bool isGamepadSdlEvent(const SDL_Event &event);
 
