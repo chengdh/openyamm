@@ -396,7 +396,7 @@ TEST_CASE("the menu pointer has its own sensitivity")
     CHECK(gameplay.lookDeltaX == doctest::Approx(GamepadLookPixelsPerSecond * 1.0f * 0.25f));
 }
 
-TEST_CASE("a shoulder tap keeps its base action but a hold opens its layer")
+TEST_CASE("a shoulder tap emits its base action on release but a hold opens its layer")
 {
     GamepadSettings settings = {};
     GamepadState state = connectedState();
@@ -407,7 +407,15 @@ TEST_CASE("a shoulder tap keeps its base action but a hold opens its layer")
     state.buttons[rightShoulder] = true;
     GamepadFrameResult frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
     CHECK(frame.activeLayer == GamepadLayer::Base);
+    // A modifier's Base action is a keypress: it is not emitted while the thumb is still deciding.
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::CharCycle)]);
+
+    state.buttons[rightShoulder] = false;
+    frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
     CHECK(frame.actionHeld[keyboardActionIndex(KeyboardAction::CharCycle)]);
+
+    state = connectedState();
+    state.buttons[rightShoulder] = true;
 
     for (int i = 0; i < 20; ++i)
     {
@@ -420,6 +428,8 @@ TEST_CASE("a shoulder tap keeps its base action but a hold opens its layer")
     state.buttons[rightShoulder] = false;
     frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
     CHECK(frame.activeLayer == GamepadLayer::Base);
+    // The hold was consumed by the layer; releasing must not replay the tap.
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::CharCycle)]);
 }
 
 TEST_CASE("the function layer reaches the map and the quick spells")
@@ -448,17 +458,25 @@ TEST_CASE("the function layer reaches the map and the quick spells")
     CHECK(settings.action(GamepadButton::LeftShoulder, GamepadLayer::Function) == KeyboardAction::QuickSpell4);
 }
 
-TEST_CASE("holding Start opens the system layer instead of Escape")
+TEST_CASE("a Select tap is Inventory but a hold opens the System layer")
 {
     GamepadSettings settings = {};
-    GamepadState state = connectedState();
     GamepadModifierState modifier = {};
     const float dt = 1.0f / 60.0f;
-    const size_t start = gamepadButtonIndex(GamepadButton::Start);
+    const size_t back = gamepadButtonIndex(GamepadButton::Back);
 
-    state.buttons[start] = true;
+    GamepadState state = connectedState();
+    state.buttons[back] = true;
     GamepadFrameResult frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
-    CHECK(frame.escapeHeld);
+    CHECK_FALSE(frame.escapeHeld);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::Inventory)]);
+
+    state.buttons[back] = false;
+    frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    CHECK(frame.actionHeld[keyboardActionIndex(KeyboardAction::Inventory)]);
+
+    state = connectedState();
+    state.buttons[back] = true;
 
     for (int i = 0; i < 20; ++i)
     {
@@ -467,8 +485,148 @@ TEST_CASE("holding Start opens the system layer instead of Escape")
 
     CHECK(frame.activeLayer == GamepadLayer::System);
     CHECK_FALSE(frame.escapeHeld);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::Inventory)]);
     CHECK(settings.action(GamepadButton::South, GamepadLayer::System) == KeyboardAction::QuickSave);
     CHECK(settings.action(GamepadButton::East, GamepadLayer::System) == KeyboardAction::QuickLoad);
+    // The modifier is unbound in its own layer, so holding Select cannot replay Inventory or open History.
+    CHECK(settings.action(GamepadButton::Back, GamepadLayer::System) == GamepadUnboundAction);
+
+    state.buttons[back] = false;
+    frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::Inventory)]);
+
+    // In cursor mode a short Select is still Escape, but a long Select reaches the same System layer.
+    GamepadModifierState cursorModifier = {};
+    state = connectedState();
+    state.buttons[back] = true;
+    frame = mapGamepadFrame(state, settings, dt, true, nullptr, &cursorModifier);
+    CHECK_FALSE(frame.escapeHeld);
+    state.buttons[back] = false;
+    frame = mapGamepadFrame(state, settings, dt, true, nullptr, &cursorModifier);
+    CHECK(frame.escapeHeld);
+
+    cursorModifier = {};
+    state = connectedState();
+    state.buttons[back] = true;
+
+    for (int i = 0; i < 20; ++i)
+    {
+        frame = mapGamepadFrame(state, settings, dt, true, nullptr, &cursorModifier);
+    }
+
+    CHECK(frame.activeLayer == GamepadLayer::System);
+    CHECK_FALSE(frame.escapeHeld);
+}
+
+TEST_CASE("Start is a keypress menu button when tap/hold tracking is active")
+{
+    GamepadSettings settings = {};
+    GamepadState state = connectedState();
+    GamepadModifierState modifier = {};
+    const float dt = 1.0f / 60.0f;
+    const size_t start = gamepadButtonIndex(GamepadButton::Start);
+
+    state.buttons[start] = true;
+    CHECK_FALSE(mapGamepadFrame(state, settings, dt, false, nullptr, &modifier).escapeHeld);
+
+    state.buttons[start] = false;
+    CHECK(mapGamepadFrame(state, settings, dt, false, nullptr, &modifier).escapeHeld);
+}
+
+TEST_CASE("holding L3+R3 opens the wheel and never fires the chord's base actions")
+{
+    GamepadSettings settings = {};
+    GamepadState state = connectedState();
+    GamepadModifierState modifier = {};
+    const float dt = 1.0f / 60.0f;
+    const size_t l3 = gamepadButtonIndex(GamepadButton::LeftStick);
+    const size_t r3 = gamepadButtonIndex(GamepadButton::RightStick);
+
+    state.buttons[l3] = true;
+    state.buttons[r3] = true;
+
+    GamepadFrameResult frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    CHECK_FALSE(frame.commandWheelOpen);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::AlwaysRun)]);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::QuickRef)]);
+
+    for (int i = 0; i < 30; ++i)
+    {
+        frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    }
+
+    CHECK(frame.commandWheelOpen);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::AlwaysRun)]);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::QuickRef)]);
+
+    state.buttons[gamepadButtonIndex(GamepadButton::DpadDown)] = true;
+    state.buttons[gamepadButtonIndex(GamepadButton::South)] = true;
+    frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    CHECK(frame.navigateDown);
+    CHECK(frame.cursorLeftHeld);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::Trigger)]);
+
+    state.buttons[l3] = false;
+    state.buttons[r3] = false;
+    frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    CHECK(frame.commandWheelOpen);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::QuickRef)]);
+
+    // A second full hold toggles it back off.
+    state.buttons[l3] = true;
+    state.buttons[r3] = true;
+    state.buttons[gamepadButtonIndex(GamepadButton::DpadDown)] = false;
+    state.buttons[gamepadButtonIndex(GamepadButton::South)] = false;
+    for (int i = 0; i < 30; ++i)
+    {
+        frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    }
+    CHECK_FALSE(frame.commandWheelOpen);
+}
+
+TEST_CASE("a short L3+R3 chord is QuickRef on release, not the command wheel")
+{
+    GamepadSettings settings = {};
+    GamepadState state = connectedState();
+    GamepadModifierState modifier = {};
+    const float dt = 1.0f / 60.0f;
+    const size_t l3 = gamepadButtonIndex(GamepadButton::LeftStick);
+    const size_t r3 = gamepadButtonIndex(GamepadButton::RightStick);
+
+    state.buttons[l3] = true;
+    state.buttons[r3] = true;
+    GamepadFrameResult frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+    CHECK_FALSE(frame.commandWheelOpen);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::QuickRef)]);
+
+    state.buttons[l3] = false;
+    state.buttons[r3] = false;
+    frame = mapGamepadFrame(state, settings, dt, false, nullptr, &modifier);
+
+    CHECK_FALSE(frame.commandWheelOpen);
+    CHECK(frame.actionHeld[keyboardActionIndex(KeyboardAction::QuickRef)]);
+    // The short chord must not toggle AlwaysRun as well.
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::AlwaysRun)]);
+}
+
+TEST_CASE("the command wheel also opens in cursor mode without opening an action layer")
+{
+    GamepadSettings settings = {};
+    GamepadState state = connectedState();
+    GamepadModifierState modifier = {};
+    const float dt = 1.0f / 60.0f;
+    state.buttons[gamepadButtonIndex(GamepadButton::LeftStick)] = true;
+    state.buttons[gamepadButtonIndex(GamepadButton::RightStick)] = true;
+
+    GamepadFrameResult frame;
+    for (int i = 0; i < 30; ++i)
+    {
+        frame = mapGamepadFrame(state, settings, dt, true, nullptr, &modifier);
+    }
+
+    CHECK(frame.commandWheelOpen);
+    CHECK(frame.activeLayer == GamepadLayer::Base);
+    CHECK_FALSE(frame.actionHeld[keyboardActionIndex(KeyboardAction::QuickRef)]);
 }
 
 TEST_CASE("cursor mode never opens an action layer")

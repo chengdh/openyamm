@@ -37,8 +37,10 @@ enum class GamepadButton : uint8_t
 constexpr size_t GamepadButtonCount = static_cast<size_t>(GamepadButton::Count);
 
 // The pad has 16 buttons but the game has 80+ keyboard actions. A button can therefore mean more than one action:
-// Base is what a plain press has always meant, Function is reached by holding RB, System by holding Start. The
-// command wheel (see GamepadCommandWheel) is the final catch-all so every action has a reachable path.
+// Base is what a plain press has always meant, Function is reached by holding RB, System by holding Select/Back
+// (the OS "back" button on the Thor). The command wheel (see GamepadCommandWheel) is the final catch-all so every
+// action has a reachable path. A modifier's Base action is a keypress: it is emitted on release only when the
+// button was let go before the hold threshold, so a hold can never fire the tap it was meant to replace.
 enum class GamepadLayer : uint8_t
 {
     Base = 0,
@@ -97,8 +99,10 @@ struct GamepadSettings
     std::array<KeyboardAction, GamepadButtonCount> actions = createDefaultGamepadActions();
     std::array<KeyboardAction, GamepadButtonCount> functionActions = createDefaultFunctionActions();
     std::array<KeyboardAction, GamepadButtonCount> systemActions = createDefaultSystemActions();
-    // A shoulder pressed for less than this still fires its Base action; holding it opens the layer instead.
+    // A modifier pressed for less than this still fires its Base action; holding it opens the layer instead.
+    // The modifiers are RB for Function and Select/Back for System.
     float modifierHoldSeconds = 0.18f;
+    // Short L3+R3 is QuickRef (R3's Base action); holding opens the command wheel instead.
     bool commandWheelEnabled = true;
     // L3+R3 held this long toggles the wheel that reaches every keyboard action.
     float commandWheelHoldSeconds = 0.4f;
@@ -183,6 +187,9 @@ struct GamepadModifierState
 {
     std::array<bool, GamepadButtonCount> previousButtons = {};
     std::array<float, GamepadButtonCount> heldSeconds = {};
+    // A press of a modifier is parked here until we know whether it was a tap or a hold. On a tap the Base
+    // action is emitted on release; on a hold the entry is dropped when the layer/wheel opens.
+    std::array<bool, GamepadButtonCount> pendingTap = {};
     GamepadLayer layer = GamepadLayer::Base;
     bool commandWheelOpen = false;
     bool commandWheelLatch = false;
@@ -191,7 +198,8 @@ struct GamepadModifierState
 // Pure mapping from pad state to gameplay actions and look motion for one frame.
 // In cursor mode (a menu, inventory, dialog or any screen with a free cursor is open) the D-pad walks the focus
 // between the screen's controls, A clicks the focused one, B and Back send Escape, the right stick drifts the
-// pointer freely, and the sticks stop walking the party.
+// pointer freely, and the sticks stop walking the party. The L3+R3 command wheel still works here; while it is
+// open it takes over D-pad/A/B so it cannot fight the screen's own focus navigation.
 // Buttons listed here are held down but already spent: they closed a screen, and the play behind it must not
 // take the same press as an action until the button comes up.
 GamepadFrameResult mapGamepadFrame(

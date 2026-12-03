@@ -143,7 +143,7 @@ std::array<KeyboardAction, GamepadButtonCount> createDefaultFunctionActions()
     return actions;
 }
 
-// Holding Start turns the pad into the system panel: save/load, statistics, formation and the speed controls.
+// Holding Select/Back turns the pad into the system panel: save/load, statistics, formation and the speed controls.
 std::array<KeyboardAction, GamepadButtonCount> createDefaultSystemActions()
 {
     std::array<KeyboardAction, GamepadButtonCount> actions = blankGamepadActions();
@@ -153,7 +153,8 @@ std::array<KeyboardAction, GamepadButtonCount> createDefaultSystemActions()
     actions[gamepadButtonIndex(GamepadButton::North)] = KeyboardAction::PartyFormation;
     actions[gamepadButtonIndex(GamepadButton::LeftShoulder)] = KeyboardAction::DoubleSpeed;
     actions[gamepadButtonIndex(GamepadButton::RightShoulder)] = KeyboardAction::CursorMode;
-    actions[gamepadButtonIndex(GamepadButton::Back)] = KeyboardAction::History;
+    // Back is the modifier that holds this layer open; it must not fire its own action while held.
+    actions[gamepadButtonIndex(GamepadButton::Back)] = GamepadUnboundAction;
     actions[gamepadButtonIndex(GamepadButton::DpadUp)] = KeyboardAction::ZoomIn;
     actions[gamepadButtonIndex(GamepadButton::DpadDown)] = KeyboardAction::ZoomOut;
     actions[gamepadButtonIndex(GamepadButton::DpadLeft)] = KeyboardAction::CenterView;
@@ -224,72 +225,108 @@ GamepadFrameResult mapGamepadFrame(
     GamepadLayer layer = GamepadLayer::Base;
     bool wheelOpen = false;
 
-    if (pModifierState != nullptr)
+    const size_t rightShoulderIndex = gamepadButtonIndex(GamepadButton::RightShoulder);
+    const size_t backIndex = gamepadButtonIndex(GamepadButton::Back);
+    const size_t leftStickIndex = gamepadButtonIndex(GamepadButton::LeftStick);
+    const size_t rightStickIndex = gamepadButtonIndex(GamepadButton::RightStick);
+    const bool wheelChordHeld = settings.commandWheelEnabled
+        && state.buttons[leftStickIndex] && state.buttons[rightStickIndex];
+
+    GamepadModifierState *pMod = pModifierState;
+    std::array<bool, GamepadButtonCount> wasHeld = {};
+    std::array<bool, GamepadButtonCount> tapReleased = {};
+
+    if (pMod != nullptr)
     {
-        GamepadModifierState &mod = *pModifierState;
+        GamepadModifierState &mod = *pMod;
+        const GamepadLayer previousLayer = mod.layer;
+        const bool previousWheelOpen = mod.commandWheelOpen;
 
-        if (!cursorMode)
+        // A modifier is parked on keydown. It is either released before the threshold - a keypress, emitted
+        // below - or it crosses the threshold - a hold, which opens the layer/wheel and drops the parked tap.
+        wasHeld = mod.previousButtons;
+
+        for (size_t index = 0; index < GamepadButtonCount; ++index)
         {
-            for (size_t index = 0; index < GamepadButtonCount; ++index)
+            const bool heldNow = state.buttons[index];
+            const bool heldBefore = wasHeld[index];
+
+            mod.heldSeconds[index] = heldNow && heldBefore ? mod.heldSeconds[index] + deltaSeconds : 0.0f;
+
+            if (heldNow && !heldBefore)
             {
-                mod.heldSeconds[index] = state.buttons[index] && mod.previousButtons[index]
-                    ? mod.heldSeconds[index] + deltaSeconds
-                    : 0.0f;
+                mod.pendingTap[index] = true;
             }
-
-            const float holdSeconds = std::max(settings.modifierHoldSeconds, 0.05f);
-            const size_t rightShoulder = gamepadButtonIndex(GamepadButton::RightShoulder);
-            const size_t start = gamepadButtonIndex(GamepadButton::Start);
-
-            // RB is short-press character cycle, long-press the function layer; Start is short-press menu,
-            // long-press the system layer. A held modifier suppresses its own Base action (see the loop below).
-            if (state.buttons[rightShoulder] && mod.heldSeconds[rightShoulder] >= holdSeconds)
+            else if (!heldNow && heldBefore && mod.pendingTap[index])
             {
-                layer = GamepadLayer::Function;
+                tapReleased[index] = true;
+                mod.pendingTap[index] = false;
             }
-            else if (state.buttons[start] && mod.heldSeconds[start] >= holdSeconds)
-            {
-                layer = GamepadLayer::System;
-            }
+        }
 
-            if (settings.commandWheelEnabled)
-            {
-                const size_t leftStick = gamepadButtonIndex(GamepadButton::LeftStick);
-                const size_t rightStick = gamepadButtonIndex(GamepadButton::RightStick);
-                const float wheelSeconds = std::max(settings.commandWheelHoldSeconds, 0.1f);
+        const float holdSeconds = std::max(settings.modifierHoldSeconds, 0.05f);
 
-                if (state.buttons[leftStick] && state.buttons[rightStick]
-                    && mod.heldSeconds[leftStick] >= wheelSeconds && mod.heldSeconds[rightStick] >= wheelSeconds)
+        // RB is short-press character cycle / long-press Function. Select (Back on the Thor) is short-press
+        // Inventory (Escape in cursor mode) / long-press System, including while a menu owns the pointer.
+        // Start stays a keypress-only menu button: it must never be stolen by a layer.
+        if (state.buttons[rightShoulderIndex] && !cursorMode
+            && mod.heldSeconds[rightShoulderIndex] >= holdSeconds)
+        {
+            layer = GamepadLayer::Function;
+            mod.pendingTap[rightShoulderIndex] = false;
+        }
+
+        if (state.buttons[backIndex] && mod.heldSeconds[backIndex] >= holdSeconds)
+        {
+            layer = GamepadLayer::System;
+            mod.pendingTap[backIndex] = false;
+        }
+
+        // The wheel is available in gameplay and in menus. While it is open it borrows the menu's button grammar
+        // (D-pad selects, A runs, B/Select dismisses), so it must consume those buttons before focus navigation.
+        if (settings.commandWheelEnabled)
+        {
+            const float wheelSeconds = std::max(settings.commandWheelHoldSeconds, 0.1f);
+
+            if (wheelChordHeld
+                && mod.heldSeconds[leftStickIndex] >= wheelSeconds
+                && mod.heldSeconds[rightStickIndex] >= wheelSeconds)
+            {
+                if (!mod.commandWheelLatch)
                 {
-                    if (!mod.commandWheelLatch)
-                    {
-                        mod.commandWheelOpen = !mod.commandWheelOpen;
-                        mod.commandWheelLatch = true;
-                    }
+                    mod.commandWheelOpen = !mod.commandWheelOpen;
+                    mod.commandWheelLatch = true;
                 }
-                else
-                {
-                    mod.commandWheelLatch = false;
-                }
+
+                // A hold that opened (or closed) the wheel is not a short chord.
+                mod.pendingTap[leftStickIndex] = false;
+                mod.pendingTap[rightStickIndex] = false;
             }
             else
             {
-                mod.commandWheelOpen = false;
+                mod.commandWheelLatch = false;
             }
-
-            wheelOpen = mod.commandWheelOpen;
-            mod.layer = layer;
         }
         else
         {
-            // A menu owns the D-pad and A/B/Back; layers and the wheel would fight its focus navigation.
-            mod.layer = GamepadLayer::Base;
             mod.commandWheelOpen = false;
-            mod.commandWheelLatch = false;
-            mod.heldSeconds.fill(0.0f);
         }
 
-        mod.previousButtons = state.buttons;
+        wheelOpen = mod.commandWheelOpen;
+        mod.layer = layer;
+
+        if (mod.layer != previousLayer)
+        {
+            SDL_Log("[PADDBG] layer=%d cursor=%d hold=%.2f", static_cast<int>(mod.layer),
+                    static_cast<int>(cursorMode), holdSeconds);
+        }
+
+        if (mod.commandWheelOpen != previousWheelOpen)
+        {
+            SDL_Log("[PADDBG] wheel=%d cursor=%d L3=%.2f R3=%.2f",
+                    static_cast<int>(mod.commandWheelOpen), static_cast<int>(cursorMode),
+                    mod.heldSeconds[leftStickIndex], mod.heldSeconds[rightStickIndex]);
+        }
     }
 
     result.activeLayer = layer;
@@ -308,6 +345,47 @@ GamepadFrameResult mapGamepadFrame(
                 result.actionHeld[keyboardActionIndex(action)] = true;
             }
         };
+
+    // Emit the parked short presses. A tap is one frame long, so the input system turns it into one press.
+    for (size_t index = 0; index < GamepadButtonCount; ++index)
+    {
+        if (!tapReleased[index])
+        {
+            continue;
+        }
+
+        if (pBlockedButtons != nullptr && (*pBlockedButtons)[index])
+        {
+            continue;
+        }
+
+        const GamepadButton button = static_cast<GamepadButton>(index);
+
+        // Short L3+R3 means QuickRef, not QuickRef plus an AlwaysRun toggle.
+        if (button == GamepadButton::LeftStick && wasHeld[rightStickIndex])
+        {
+            continue;
+        }
+
+        if (button == GamepadButton::Start || (button == GamepadButton::Back && cursorMode))
+        {
+            result.escapeHeld = true;
+        }
+        else
+        {
+            hold(settings.action(button));
+        }
+
+#if defined(__ANDROID__)
+        SDL_Log("[PADDBG] tap=%d layer=%d cursor=%d", static_cast<int>(button),
+                static_cast<int>(layer), static_cast<int>(cursorMode));
+#endif
+    }
+
+    if (pMod != nullptr)
+    {
+        pMod->previousButtons = state.buttons;
+    }
 
     const float moveX = applyDeadzone(state.leftX, deadzone);
     const float moveY = applyDeadzone(state.leftY, deadzone);
@@ -342,6 +420,26 @@ GamepadFrameResult mapGamepadFrame(
             continue;
         }
 
+        // The wheel chord owns L3/R3 while it is being held or is open.
+        if ((wheelChordHeld || wheelOpen)
+            && (definition.button == GamepadButton::LeftStick || definition.button == GamepadButton::RightStick))
+        {
+            continue;
+        }
+
+        // These buttons are tap/hold candidates. While a press is still undecided it emits nothing; once the
+        // hold threshold is crossed the modifier is unbound in its own layer, so there is nothing to emit here.
+        const bool tapModifier = definition.button == GamepadButton::RightShoulder
+            || definition.button == GamepadButton::Back
+            || definition.button == GamepadButton::Start
+            || definition.button == GamepadButton::LeftStick
+            || definition.button == GamepadButton::RightStick;
+
+        if (tapModifier && pMod != nullptr && pMod->pendingTap[gamepadButtonIndex(definition.button)])
+        {
+            continue;
+        }
+
         // Held from the screen that just closed: it has done its work there and stays quiet until released,
         // so backing out of a dialog with B does not also swing the sword (or, through Enter, the turn-based
         // toggle) the moment play resumes.
@@ -351,7 +449,9 @@ GamepadFrameResult mapGamepadFrame(
         }
 
         // The command wheel borrows the menu's button grammar: D-pad walks its list, A picks, B/Start back out.
-        if (cursorMode || wheelOpen)
+        // A held System layer also suspends that grammar, otherwise Select would close the screen it opened
+        // and A would click a control instead of firing the layer's Save/Load action.
+        if (wheelOpen || (cursorMode && layer == GamepadLayer::Base))
         {
             if (definition.button == GamepadButton::South)
             {
@@ -404,8 +504,8 @@ GamepadFrameResult mapGamepadFrame(
             }
         }
 
-        // In a layer the modifier itself is unbound in that layer's table, so holding RB open never repeats
-        // character cycle and holding Start never keeps firing Escape. A short press stays in Base and does.
+        // In a layer the modifier itself is unbound in that layer's table, so holding RB never repeats character
+        // cycle and holding Select never keeps firing Inventory. A short press stays in Base and does.
         hold(settings.action(definition.button, layer));
     }
 
@@ -476,6 +576,12 @@ void GamepadInput::handleSdlEvent(const SDL_Event &event)
             m_state.connected = true;
             m_state.buttons[gamepadButtonIndex(button)] = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN;
         }
+
+#if defined(__ANDROID__)
+        SDL_Log("[PADDBG] sdl_button=%d mapped=%d down=%d", static_cast<int>(event.gbutton.button),
+                sdlButtonToGamepadButton(event.gbutton.button, button) ? static_cast<int>(button) : -1,
+                static_cast<int>(event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN));
+#endif
 
         return;
     }

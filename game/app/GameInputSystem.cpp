@@ -1127,9 +1127,8 @@ void GameInputSystem::updateFromEngineInput(
 #endif
 
         // A press that is still down when the screen changes has already been spent on the screen that saw it
-        // go down. On the Thor the Start button reports as Back, whose default action opens the character page:
-        // without this, the same held press is read again as Escape in the page that just opened and closes it
-        // in the same breath.
+        // go down. Select is mapped to Back and long-press Back opens the System layer: without this, the same
+        // held press is read again as Inventory in the page that just opened and closes it in the same breath.
         const GamepadState &gamepadStateNow = m_gamepadInput.state();
 
         if (m_gamepadCursorWasActive && !gamepadCursorMode)
@@ -1153,6 +1152,17 @@ void GameInputSystem::updateFromEngineInput(
             }
         }
 
+        m_gamepadCursorWasActive = gamepadCursorMode;
+
+        const GamepadFrameResult gamepad = mapGamepadFrame(m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds,
+                                                          gamepadCursorMode,
+                                                          gamepadCursorMode ? &m_gamepadSpentInCursor
+                                                                            : &m_gamepadSpentInPlay,
+                                                          &m_gamepadModifierState);
+
+        // A tap is emitted on release, so the "spent" flag must survive that release frame: the mapper uses it
+        // to drop a tap that had already been consumed by the screen which closed. Clearing it before mapping
+        // would let the same press fire once more as a keypress.
         for (size_t index = 0; index < GamepadButtonCount; ++index)
         {
             if (!gamepadStateNow.buttons[index])
@@ -1161,14 +1171,6 @@ void GameInputSystem::updateFromEngineInput(
                 m_gamepadSpentInCursor[index] = false;
             }
         }
-
-        m_gamepadCursorWasActive = gamepadCursorMode;
-
-        const GamepadFrameResult gamepad = mapGamepadFrame(m_gamepadInput.state(), settings.gamepad, gamepadDeltaSeconds,
-                                                          gamepadCursorMode,
-                                                          gamepadCursorMode ? &m_gamepadSpentInCursor
-                                                                            : &m_gamepadSpentInPlay,
-                                                          &m_gamepadModifierState);
 
         // The command wheel is the pad's route to every keyboard action. While it is up the pad is a menu: the
         // D-pad walks the list, A fires the highlighted action, B or Start dismiss. Nothing else reaches gameplay.
@@ -1238,11 +1240,18 @@ void GameInputSystem::updateFromEngineInput(
                     continue;
                 }
 
+                // A tap/hold candidate has not emitted anything yet. It must not be marked spent on keydown,
+                // or the tap it is waiting to emit on keyup would be swallowed by its own spent flag.
+                if (m_gamepadModifierState.pendingTap[index])
+                {
+                    continue;
+                }
+
                 const KeyboardAction action = settings.gamepad.action(definition.button, gamepad.activeLayer);
                 bool spent = action == GamepadMenuAction
                     || (gamepad.activeLayer == GamepadLayer::Function
                         && definition.button == GamepadButton::RightShoulder)
-                    || (gamepad.activeLayer == GamepadLayer::System && definition.button == GamepadButton::Start);
+                    || (gamepad.activeLayer == GamepadLayer::System && definition.button == GamepadButton::Back);
 
                 if (!spent && gamepadCursorMode
                     && (definition.button == GamepadButton::East || definition.button == GamepadButton::Back))
