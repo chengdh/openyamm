@@ -5,10 +5,25 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <utility>
 #include <vector>
 
 namespace OpenYAMM::Game::GamepadSnap
 {
+// Where a snap puts the cursor. The desktop warps SDL's system cursor; mobile builds have none, so the host stores the
+// position itself (GamepadInput::setCursorPosition) and the HUD draws it.
+inline std::function<void(float, float)> &cursorMover()
+{
+    static std::function<void(float, float)> s_mover;
+    return s_mover;
+}
+
+inline void setCursorMover(std::function<void(float, float)> mover)
+{
+    cursorMover() = std::move(mover);
+}
+
 // The gamepad D-pad snaps the cursor to the clickable things of an open screen. A screen's pointer hit test adds the
 // rectangle of each thing it can click (window pixels, the pointer's space); handle() then moves the cursor to the
 // nearest one in the pressed direction and forgets them.
@@ -26,9 +41,18 @@ inline std::vector<Rect> &rects()
     return s_rects;
 }
 
+// A screen's horizontal rows (the journal's owner tabs, the item popup's quick slots): left and right walk these while
+// the cursor is on one, so a row does not have to give up the directions a screen uses for something else.
+inline std::vector<Rect> &rowRects()
+{
+    static std::vector<Rect> s_rowRects;
+    return s_rowRects;
+}
+
 inline void clear()
 {
     rects().clear();
+    rowRects().clear();
 }
 
 inline void add(float x, float y, float width, float height)
@@ -39,12 +63,27 @@ inline void add(float x, float y, float width, float height)
     }
 }
 
-// mask: bit 0 up, 1 down, 2 left, 3 right (GameplayInputFrame::gamepadDpadPressed); only the directions in `allowed`
-// move. Returns true when the cursor moved.
-inline bool handle(uint8_t mask, float pointerX, float pointerY, uint8_t allowed = 15)
+inline void addRow(float x, float y, float width, float height)
 {
-    std::vector<Rect> candidates;
-    candidates.swap(rects());
+    if (width > 0.0f && height > 0.0f && rowRects().size() < 512)
+    {
+        rowRects().push_back({x, y, width, height});
+    }
+}
+
+namespace Detail
+{
+// mask: bit 0 up, 1 down, 2 left, 3 right (GameplayInputFrame::gamepadDpadPressed); only the directions in `allowed`
+// move. `requireCursorOnRect` makes a direction do nothing unless the cursor already sits on one of the rectangles,
+// which is what a row wants: elsewhere on the screen the same direction belongs to the screen. `band` widens that to
+// "the cursor is level with the row": a stick rarely leaves the cursor inside a 26-pixel chip, and a row that ignores
+// it feels broken, so the press lands on the chip nearest the cursor, preferring the one in the pressed direction.
+inline bool handleList(std::vector<Rect> &pool, uint8_t mask, float pointerX, float pointerY, uint8_t allowed,
+    bool requireCursorOnRect, float band = 0.0f)
+{
+    // A frame may offer the same rectangles to two channels (the popup: up and down to everything, left and right along
+    // a row), so this reads the pool and leaves it for the next call; each screen clears it before it adds again.
+    const std::vector<Rect> candidates = pool;
     mask = uint8_t(mask & allowed);
 
     if (mask == 0 || candidates.empty())
@@ -54,6 +93,32 @@ inline bool handle(uint8_t mask, float pointerX, float pointerY, uint8_t allowed
 
     const auto centerX = [](const Rect &rect) { return rect.x + rect.width * 0.5f; };
     const auto centerY = [](const Rect &rect) { return rect.y + rect.height * 0.5f; };
+    const auto moveTo = [](const Rect &rect)
+    {
+        const float targetX = rect.x + rect.width * 0.5f;
+        const float targetY = rect.y + rect.height * 0.5f;
+
+        if (cursorMover())
+        {
+            cursorMover()(targetX, targetY);
+            return true;
+        }
+
+        SDL_Window *pWindow = SDL_GetKeyboardFocus();
+
+        if (pWindow == nullptr)
+        {
+            pWindow = SDL_GetMouseFocus();
+        }
+
+        if (pWindow == nullptr)
+        {
+            return false;
+        }
+
+        SDL_WarpMouseInWindow(pWindow, targetX, targetY);
+        return true;
+    };
     int current = -1;
 
     for (size_t index = 0; index < candidates.size(); ++index)
@@ -66,6 +131,51 @@ inline bool handle(uint8_t mask, float pointerX, float pointerY, uint8_t allowed
             current = int(index);
             break;
         }
+    }
+
+    if (requireCursorOnRect && current < 0)
+    {
+        if (band <= 0.0f)
+        {
+            return false;
+        }
+
+        int near = -1;
+        int ahead = -1;
+        float nearest = 0.0f;
+        float nearestAhead = 0.0f;
+
+        for (size_t index = 0; index < candidates.size(); ++index)
+        {
+            const Rect &rect = candidates[index];
+
+            if (pointerY < rect.y - band || pointerY > rect.y + rect.height + band)
+            {
+                continue;
+            }
+
+            const float dx = centerX(rect) - pointerX;
+            const float distance = std::fabs(dx);
+
+            if (near < 0 || distance < nearest)
+            {
+                near = int(index);
+                nearest = distance;
+            }
+
+            // In the pressed direction, if any chip is there.
+            const bool aheadThisWay = (mask & 8) != 0 ? dx > 0.0f : (mask & 4) != 0 ? dx < 0.0f : true;
+
+            if (aheadThisWay && (ahead < 0 || distance < nearestAhead))
+            {
+                ahead = int(index);
+                nearestAhead = distance;
+            }
+        }
+
+        const int entry = ahead >= 0 ? ahead : near;
+
+        return entry >= 0 && moveTo(candidates[entry]);
     }
 
     int best = -1;
@@ -141,19 +251,17 @@ inline bool handle(uint8_t mask, float pointerX, float pointerY, uint8_t allowed
         return false;
     }
 
-    SDL_Window *pWindow = SDL_GetKeyboardFocus();
+    return moveTo(candidates[best]);
+}
+} // namespace Detail
 
-    if (pWindow == nullptr)
-    {
-        pWindow = SDL_GetMouseFocus();
-    }
+inline bool handle(uint8_t mask, float pointerX, float pointerY, uint8_t allowed = 15)
+{
+    return Detail::handleList(rects(), mask, pointerX, pointerY, allowed, false);
+}
 
-    if (pWindow == nullptr)
-    {
-        return false;
-    }
-
-    SDL_WarpMouseInWindow(pWindow, centerX(candidates[best]), centerY(candidates[best]));
-    return true;
+inline bool handleRow(uint8_t mask, float pointerX, float pointerY, uint8_t allowed = 15, float band = 0.0f)
+{
+    return Detail::handleList(rowRects(), mask, pointerX, pointerY, allowed, true, band);
 }
 } // namespace OpenYAMM::Game::GamepadSnap

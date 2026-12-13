@@ -2535,8 +2535,40 @@ bool GameplayOverlayInputController::handleJournalOverlayInput(
     }
 
     // Gamepad: the D-pad left and right step through the tabs (Map, Quests, Story, Notes, Progress) of an open
-    // journal. The toggle latch keeps the same press from also closing it through the Map Book shortcut.
+    // journal. A horizontal row under the cursor keeps them first (the owner tabs of the Quests and Notes pages).
+    bool journalRowSnapped = false;
+
     if (journalScreen.active && (input.gamepadDpadPressed & 12) != 0
+        && !GameplayUiController::journalSearchActive(journalScreen) && !journalScreen.mapNoteEditing)
+    {
+        GamepadSnap::clear();
+
+        if ((journalScreen.view == GameplayUiController::JournalView::Quests
+                || journalScreen.view == GameplayUiController::JournalView::Notes)
+            && journalOwnerTabsShown(journalScreen))
+        {
+            const GameplayScreenRuntime::HudLayoutElement *pPageLayout = view.findHudLayoutElement("JournalTrainerPage");
+
+            if (pPageLayout != nullptr)
+            {
+                const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> pageRect =
+                    view.resolveHudLayoutElement(
+                        "JournalTrainerPage", input.screenWidth, input.screenHeight, pPageLayout->width,
+                        pPageLayout->height);
+
+                if (pageRect.has_value())
+                {
+                    addJournalPageSnapRects(view, journalScreen, *pageRect);
+                }
+            }
+        }
+
+        journalRowSnapped =
+            GamepadSnap::handleRow(input.gamepadDpadPressed, input.pointerX, input.pointerY, 12);
+    }
+
+    // journal. The toggle latch keeps the same press from also closing it through the Map Book shortcut.
+    if (journalScreen.active && (input.gamepadDpadPressed & 12) != 0 && !journalRowSnapped
         && !GameplayUiController::journalSearchActive(journalScreen) && !journalScreen.mapNoteEditing
         && journalScreen.view != GameplayUiController::JournalView::Auras)
     {
@@ -2575,17 +2607,80 @@ bool GameplayOverlayInputController::handleJournalOverlayInput(
         view.interactionState().journalToggleLatch = true;
     }
 
-    // Gamepad: the D-pad up and down snap the cursor down the right-hand column (zoom, the tabs, Close).
+    // Gamepad: the D-pad up and down walk the journal's click targets, the ones the pointer hits: the page's own
+    // controls (the owner tabs, the notes page's categories and search, the trainer list), the rail (paging, the map's
+    // zoom, the tabs) and Close.
     if (journalScreen.active && (input.gamepadDpadPressed & 3) != 0
         && !GameplayUiController::journalSearchActive(journalScreen) && !journalScreen.mapNoteEditing)
     {
         GamepadSnap::clear();
         std::vector<const char *> snapIds;
+        const bool notesPage = journalScreen.view == GameplayUiController::JournalView::Notes;
+
+        if (notesPage)
+        {
+            snapIds.insert(snapIds.end(),
+                {"JournalNotesPotionButton", "JournalNotesFountainButton", "JournalNotesObeliskButton",
+                    "JournalNotesSeerButton", "JournalNotesMiscButton", "JournalNotesTrainerButton",
+                    "JournalNotesArcomageButton"});
+
+            if (!journalTrainersShown(journalScreen))
+            {
+                snapIds.push_back("JournalNotesSearch");
+            }
+        }
+
+        // The text pages page through their text; the map has zoom buttons in the rail instead.
+        if (journalScreen.view == GameplayUiController::JournalView::Quests
+            || journalScreen.view == GameplayUiController::JournalView::Story || notesPage)
+        {
+            snapIds.push_back("JournalPrevPageButton");
+            snapIds.push_back("JournalNextPageButton");
+        }
 
         if (journalScreen.view == GameplayUiController::JournalView::Map)
         {
             snapIds.push_back("JournalMapZoomInButton");
             snapIds.push_back("JournalMapZoomOutButton");
+
+            // The pins are click targets too: the campaign's notes on this map and the entrances the party knows here.
+            // They sit inside the map viewport, so the D-pad's up and down reach them like any other button.
+            const GameplayScreenRuntime::HudLayoutElement *pMapViewportLayout =
+                view.findHudLayoutElement("JournalMapViewport");
+
+            if (pMapViewportLayout != nullptr)
+            {
+                const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> mapViewport =
+                    view.resolveHudLayoutElement("JournalMapViewport", input.screenWidth, input.screenHeight,
+                        pMapViewportLayout->width, pMapViewportLayout->height);
+
+                if (mapViewport.has_value())
+                {
+                    const Party *pMapParty = view.partyReadOnly();
+                    const std::vector<GameplayJournalMapPin> mapPins = gameplayJournalMapPins(
+                        pMapParty != nullptr ? &pMapParty->campaign() : nullptr,
+                        gameplayJournalNormalizeMapFileName(view.currentMapFileName()),
+                        view.knownMapEntrances());
+                    // A pin draws at GameplayJournalMapPinLogicalSize; the box is twice that so a snapped cursor
+                    // lands well inside the pin's hit radius.
+                    const float pinSize = std::max(18.0f, GameplayJournalMapPinLogicalSize * mapViewport->scale * 2.0f);
+
+                    for (const GameplayJournalMapPin &pin : mapPins)
+                    {
+                        const GameplayJournalMapPoint pinScreen = gameplayJournalWorldToScreen(
+                            static_cast<float>(pin.x),
+                            static_cast<float>(pin.y),
+                            mapViewport->x,
+                            mapViewport->y,
+                            mapViewport->width,
+                            mapViewport->height,
+                            journalScreen,
+                            pJournalMinimapState);
+                        GamepadSnap::add(
+                            pinScreen.x - pinSize * 0.5f, pinScreen.y - pinSize * 0.5f, pinSize, pinSize);
+                    }
+                }
+            }
         }
 
         if (journalHasProgressTab(view))
@@ -2618,6 +2713,26 @@ bool GameplayOverlayInputController::handleJournalOverlayInput(
             if (snapRect.has_value())
             {
                 GamepadSnap::add(snapRect->x, snapRect->y, snapRect->width, snapRect->height);
+            }
+        }
+
+        // The page's own controls, drawn inside the JournalTrainerPage layout rather than as laid-out elements: the
+        // owner tabs, and on the Notes page the trainer list's rows, its toggles, its search well and Close.
+        if (journalScreen.view == GameplayUiController::JournalView::Quests || notesPage)
+        {
+            const GameplayScreenRuntime::HudLayoutElement *pPageLayout = view.findHudLayoutElement("JournalTrainerPage");
+
+            if (pPageLayout != nullptr)
+            {
+                const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> pageRect =
+                    view.resolveHudLayoutElement(
+                        "JournalTrainerPage", input.screenWidth, input.screenHeight, pPageLayout->width,
+                        pPageLayout->height);
+
+                if (pageRect.has_value())
+                {
+                    addJournalPageSnapRects(view, journalScreen, *pageRect);
+                }
             }
         }
 
@@ -3550,9 +3665,12 @@ bool GameplayOverlayInputController::handleJournalOverlayInput(
             return true;
         }
 
-        // Delete removes the personal note under the pointer, else the selected one.
+        // Delete removes the personal note under the pointer, else the selected one. A gamepad has no Delete key, so
+        // the cursor table gives Y that key (gamepad.ini [cursor] y = key:Delete); a gamepad.ini written before that
+        // entry existed keeps Y on the cast action, which deletes the same way here.
         if (pNotesParty != nullptr && !journalScreen.mapNoteEditing
-            && input.scancodePressCount(SDL_SCANCODE_DELETE) > 0)
+            && (input.scancodePressCount(SDL_SCANCODE_DELETE) > 0
+                || input.action(KeyboardAction::Cast).pressed))
         {
             const uint32_t noteId =
                 journalScreen.hoveredMapNoteId != 0 ? journalScreen.hoveredMapNoteId : journalScreen.selectedMapNoteId;
@@ -4496,12 +4614,20 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
         }
     }
 
+    // The resident cards of a house's occupant list, in the order they are drawn: the list is a grid of one or two
+    // columns, so up and down walk it by row and left and right by column instead of snapping to whatever happens to
+    // be geometrically above or below.
+    std::vector<GamepadSnap::Rect> residentPortraitRects;
+    size_t residentColumnCount = 1;
+
     const auto findDialoguePointerTarget =
-        [&view, isResidentSelectionMode, screenWidth, screenHeight](
+        [&view, &residentPortraitRects, &residentColumnCount, isResidentSelectionMode, screenWidth, screenHeight](
             float mouseX,
             float mouseY) -> GameplayDialoguePointerTarget
         {
             GamepadSnap::clear();
+            residentPortraitRects.clear();
+            residentColumnCount = 1;
 
             if (screenWidth <= 0 || screenHeight <= 0)
             {
@@ -4630,9 +4756,35 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                     const float panelPaddingY = 10.0f * panelScale;
                     const float panelInnerX = resolvedEventDialog->x + panelPaddingX;
                     const float panelInnerWidth = resolvedEventDialog->width - panelPaddingX * 2.0f;
-                    const float portraitBorderSize = 80.0f * panelScale;
+                    // Same sizes the renderer uses, so the rectangles land on the cards it draws.
+                    const GameplayScreenRuntime::HudLayoutElement *pNpcPortraitLayout =
+                        view.findHudLayoutElement("DialogueNpcPortrait");
+                    const GameplayScreenRuntime::HudLayoutElement *pNpcNameLayout =
+                        view.findHudLayoutElement("DialogueNpcName");
+                    const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> resolvedNpcPortrait =
+                        pNpcPortraitLayout != nullptr
+                        ? view.resolveHudLayoutElement(
+                            "DialogueNpcPortrait",
+                            screenWidth,
+                            screenHeight,
+                            pNpcPortraitLayout->width,
+                            pNpcPortraitLayout->height)
+                        : std::nullopt;
+                    const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> resolvedNpcName =
+                        pNpcNameLayout != nullptr
+                        ? view.resolveHudLayoutElement(
+                            "DialogueNpcName",
+                            screenWidth,
+                            screenHeight,
+                            pNpcNameLayout->width,
+                            pNpcNameLayout->height)
+                        : std::nullopt;
+                    const float portraitBorderWidth =
+                        resolvedNpcPortrait ? resolvedNpcPortrait->width : 80.0f * panelScale;
+                    const float portraitBorderHeight =
+                        resolvedNpcPortrait ? resolvedNpcPortrait->height : 80.0f * panelScale;
                     const float sectionGap = 8.0f * panelScale;
-                    const float nameHeight = 20.0f * panelScale;
+                    const float nameHeight = resolvedNpcName ? resolvedNpcName->height : 20.0f * panelScale;
                     float contentY = resolvedEventDialog->y + panelPaddingY;
 
                     if (pHostHouseEntry != nullptr)
@@ -4643,8 +4795,12 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                     const size_t residentCount = view.activeEventDialog().actions.size();
                     const bool useTwoColumns = residentCount > 3;
                     const size_t columnCount = useTwoColumns ? 2u : 1u;
+                    residentColumnCount = columnCount;
                     const float columnWidth = useTwoColumns ? panelInnerWidth / 2.0f : panelInnerWidth;
-                    const float rowStep = portraitBorderSize + nameHeight + sectionGap;
+                    // Two columns draw no name under the portrait, so their rows are only the portrait plus the gap.
+                    const float rowStep = portraitBorderHeight + (useTwoColumns ? 0.0f : nameHeight) + sectionGap;
+
+                    std::optional<size_t> hitResident;
 
                     for (size_t actionIndex = 0; actionIndex < residentCount; ++actionIndex)
                     {
@@ -4654,22 +4810,33 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
                             ? panelInnerX + static_cast<float>(column) * columnWidth
                             : panelInnerX;
                         const float portraitX =
-                            std::round(columnX + (columnWidth - portraitBorderSize) * 0.5f);
+                            std::round(columnX + (columnWidth - portraitBorderWidth) * 0.5f);
                         const float portraitY = std::round(
                             useTwoColumns ? contentY + static_cast<float>(row) * rowStep : contentY);
 
-                        if (mouseX >= portraitX
-                            && mouseX < portraitX + portraitBorderSize
+                        // Every card goes in, not just the ones before the pointer's: the click test used to return
+                        // on the first hit, which stopped the list short and left "down" nowhere to go.
+                        GamepadSnap::add(portraitX, portraitY, portraitBorderWidth, portraitBorderHeight);
+                        residentPortraitRects.push_back(
+                            {portraitX, portraitY, portraitBorderWidth, portraitBorderHeight});
+
+                        if (!hitResident.has_value() && mouseX >= portraitX
+                            && mouseX < portraitX + portraitBorderWidth
                             && mouseY >= portraitY
-                            && mouseY < portraitY + portraitBorderSize)
+                            && mouseY < portraitY + portraitBorderHeight)
                         {
-                            return {GameplayDialoguePointerTargetType::Action, actionIndex};
+                            hitResident = actionIndex;
                         }
 
                         if (!useTwoColumns)
                         {
                             contentY += rowStep;
                         }
+                    }
+
+                    if (hitResident.has_value())
+                    {
+                        return {GameplayDialoguePointerTargetType::Action, *hitResident};
                     }
                 }
             }
@@ -4983,13 +5150,98 @@ void GameplayOverlayInputController::handleDialogueOverlayInput(
         });
 
     // Gamepad: the D-pad snaps the cursor to the topics and the Close button, one at a time.
-    if (input.gamepadDpadPressed != 0)
+    uint8_t dialogueDpad = input.gamepadDpadPressed;
+
+    if (dialogueDpad != 0)
     {
         // The hit test only runs on a click; run it once so the D-pad has this frame's rectangles.
         (void)findDialoguePointerTarget(dialogMouseX, dialogMouseY);
     }
 
-    GamepadSnap::handle(input.gamepadDpadPressed, dialogMouseX, dialogMouseY, 15);
+    // A house's occupant list is a grid of cards: up and down step a whole row, left and right a single column. Index
+    // arithmetic keeps every move predictable — snapping finds a card only when it sits in the cursor's own column, so
+    // a list that runs down one side of the panel could be climbed but never come back down.
+    if (isResidentSelectionMode && dialogueDpad != 0 && !residentPortraitRects.empty()
+        && GamepadSnap::cursorMover())
+    {
+        const int columns = std::max(1, int(residentColumnCount));
+        const int last = int(residentPortraitRects.size()) - 1;
+        int current = -1;
+
+        for (size_t index = 0; index < residentPortraitRects.size() && current < 0; ++index)
+        {
+            const GamepadSnap::Rect &rect = residentPortraitRects[index];
+
+            if (dialogMouseX >= rect.x && dialogMouseX < rect.x + rect.width && dialogMouseY >= rect.y
+                && dialogMouseY < rect.y + rect.height)
+            {
+                current = int(index);
+            }
+        }
+
+        const bool dpadUp = (dialogueDpad & 1) != 0;
+        const bool dpadDown = (dialogueDpad & 2) != 0;
+        const bool dpadLeft = (dialogueDpad & 4) != 0;
+        const bool dpadRight = (dialogueDpad & 8) != 0;
+        const auto lastIndexInColumn = [&](int column)
+        {
+            int index = -1;
+
+            for (int candidate = column; candidate <= last; candidate += columns)
+            {
+                index = candidate;
+            }
+
+            return index;
+        };
+
+        int next = current;
+
+        if (dpadUp || dpadDown)
+        {
+            if (current < 0)
+            {
+                // Nowhere on the list yet: down enters at the top left card, up at the bottom of the first column.
+                next = dpadDown ? 0 : lastIndexInColumn(0);
+            }
+            else
+            {
+                const int candidate = current + (dpadDown ? columns : -columns);
+                // Off either end the cursor stays on the card it is already on.
+                next = candidate < 0 ? current : (candidate > last ? lastIndexInColumn(current % columns) : candidate);
+            }
+
+            // Up and down belong to the list now, not to the snap.
+            dialogueDpad = uint8_t(dialogueDpad & ~3);
+        }
+        else if (current >= 0 && columns > 1)
+        {
+            // Left and right only cross between the columns of the card's own row; off the edge they fall through to the
+            // snap, so the Close button is still reachable.
+            const int column = current % columns;
+            const int targetColumn = column + (dpadRight ? 1 : -1);
+
+            if (targetColumn >= 0 && targetColumn < columns)
+            {
+                const int candidate = current - column + targetColumn;
+
+                // A short last row has no card in the neighbour column: stay put rather than jump up a row.
+                if (candidate <= last)
+                {
+                    next = candidate;
+                    dialogueDpad = uint8_t(dialogueDpad & ~(4 | 8));
+                }
+            }
+        }
+
+        if (next != current && next >= 0 && next <= last)
+        {
+            const GamepadSnap::Rect &rect = residentPortraitRects[size_t(next)];
+            GamepadSnap::cursorMover()(rect.x + rect.width * 0.5f, rect.y + rect.height * 0.5f);
+        }
+    }
+
+    GamepadSnap::handle(dialogueDpad, dialogMouseX, dialogMouseY, 15);
 
     const bool closePressed = pKeyboardState[SDL_SCANCODE_ESCAPE];
 

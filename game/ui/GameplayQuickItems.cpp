@@ -4,6 +4,7 @@
 #include "game/app/GameSettings.h"
 #include "game/app/KeyboardBindings.h"
 #include "game/gameplay/GameMechanics.h"
+#include "game/gameplay/GamepadSnap.h"
 #include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/GameplayItemService.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
@@ -944,6 +945,30 @@ Box upkeepChip(const Box &entry, float k)
     return {first.x - 82 * k - width - 4 * k, first.y, width, first.height};
 }
 
+// A popup opens with the free cursor wherever the last screen left it, which can sit over a potion nobody meant to
+// drink; put it on the first entry instead, where the D-pad walks from. Mobile builds only: on the desktop that mouse
+// is the player's own and moving it would be rude.
+void parkCursorOnFirstEntry(const PopupLayout &layout, size_t listed, size_t scroll)
+{
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+    std::optional<Box> box;
+
+    for (size_t index = 0; index < listed && !box; ++index)
+    {
+        box = popupEntryBox(layout, index, scroll);
+    }
+
+    if (box && GamepadSnap::cursorMover())
+    {
+        GamepadSnap::cursorMover()(box->x + box->width * 0.5f, box->y + box->height * 0.5f);
+    }
+#else
+    static_cast<void>(layout);
+    static_cast<void>(listed);
+    static_cast<void>(scroll);
+#endif
+}
+
 std::string carrierNames(const Party &party, const std::vector<size_t> &carriers)
 {
     std::string names;
@@ -1597,7 +1622,7 @@ void renderPopup(GameplayScreenRuntime &context, const Party &party, int width, 
 
 // The popup's clicks, wheel and keys while it is open; it takes every click (the game is paused under it).
 bool handlePopupInput(GameplayScreenRuntime &context, const GameplayInputFrame &input, Party &party, int width,
-    int height, bool pointerAllowed, bool escapePressed)
+    int height, bool pointerAllowed, bool escapePressed, bool justOpened)
 {
     GameplayOverlayInteractionState &state = context.interactionState();
     const QuickItemPopupKind kind = state.quickItemPopup;
@@ -1617,6 +1642,88 @@ bool handlePopupInput(GameplayScreenRuntime &context, const GameplayInputFrame &
 
     const size_t maxScroll = popupMaxScroll(*layout, listed);
     state.quickItemPopupScroll = std::min(state.quickItemPopupScroll, maxScroll);
+
+    if (justOpened)
+    {
+        parkCursorOnFirstEntry(*layout, listed, state.quickItemPopupScroll);
+    }
+
+    // The D-pad steps through the entries, the tabs and the buttons, in the very rectangles the clicks below test: a
+    // stick is a poor pointer for a row of potions on a small screen.
+    if (pointerAllowed)
+    {
+        GamepadSnap::clear();
+
+        for (size_t index = 0; index < listed; ++index)
+        {
+            if (const std::optional<Box> box = popupEntryBox(*layout, index, state.quickItemPopupScroll))
+            {
+                GamepadSnap::add(box->x, box->y, box->width, box->height);
+            }
+        }
+
+        GamepadSnap::add(layout->close.x, layout->close.y, layout->close.width, layout->close.height);
+
+        if (kind == QuickItemPopupKind::Potions)
+        {
+            GamepadSnap::add(
+                layout->upkeepTab.x, layout->upkeepTab.y, layout->upkeepTab.width, layout->upkeepTab.height);
+
+            if (upkeepView)
+            {
+                GamepadSnap::add(
+                    layout->brewButton.x, layout->brewButton.y, layout->brewButton.width, layout->brewButton.height);
+                GamepadSnap::add(layout->autoBrewButton.x, layout->autoBrewButton.y, layout->autoBrewButton.width,
+                    layout->autoBrewButton.height);
+                GamepadSnap::add(layout->ordersButton.x, layout->ordersButton.y, layout->ordersButton.width,
+                    layout->ordersButton.height);
+            }
+        }
+
+        // The quick-slot chips of the entry whose slot the player is choosing. They are a row: left and right walk the
+        // six slots (and back to the entry), which the D-pad cannot do anywhere else in the popup.
+        const std::optional<size_t> keyEntry = state.quickItemPopupKeyEntry;
+
+        if (keyEntry && *keyEntry < entries.size())
+        {
+            if (const std::optional<Box> box = popupEntryBox(*layout, *keyEntry, state.quickItemPopupScroll))
+            {
+                // Only the chips go in the row: the entry's own rectangle contains them all, so adding it would make
+                // every chip report the entry as "the one the cursor is on" and left and right would never advance.
+                for (size_t slot = 0; slot < QuickItemSlotCount; ++slot)
+                {
+                    const Box chip = keyChip(*box, slot, layout->k);
+                    GamepadSnap::add(chip.x, chip.y, chip.width, chip.height);
+                    GamepadSnap::addRow(chip.x, chip.y, chip.width, chip.height);
+                }
+
+                if (kind == QuickItemPopupKind::Potions && upkeepPotion(context, entries[*keyEntry].itemId))
+                {
+                    const Box chip = upkeepChip(*box, layout->k);
+                    GamepadSnap::add(chip.x, chip.y, chip.width, chip.height);
+                    GamepadSnap::addRow(chip.x, chip.y, chip.width, chip.height);
+                }
+            }
+        }
+
+        // Up and down move between the popup's targets. Left and right walk the quick-slot row when the cursor is on
+        // it; otherwise they take the nearest target that way, which lands in the row (its chips share the entry's
+        // line) instead of doing nothing at all.
+        uint8_t dpad = input.gamepadDpadPressed;
+        const bool rowWalked =
+            (dpad & 12) != 0 && GamepadSnap::handleRow(dpad & 12, input.pointerX, input.pointerY, 12, 16.0f);
+
+        if (rowWalked)
+        {
+            dpad = uint8_t(dpad & ~12);
+        }
+
+        if (dpad != 0)
+        {
+            GamepadSnap::handle(dpad, input.pointerX, input.pointerY, dpad);
+        }
+    }
+
     const float x = input.pointerX;
     const float y = input.pointerY;
     std::optional<size_t> under;
@@ -2097,6 +2204,7 @@ bool GameplayQuickItems::handleHudInput(GameplayScreenRuntime &context, const Ga
     // the scroll popup; each closes its own.
     const GameplayButtonInputState &wheel = input.action(KeyboardAction::QuickItemWheel);
     const bool rings = context.settingsSnapshot().quickItemRings;
+    const bool popupWasOpen = state.quickItemPopup != QuickItemPopupKind::None;
 
     if (input.action(KeyboardAction::ScrollPopup).pressed)
     {
@@ -2109,7 +2217,8 @@ bool GameplayQuickItems::handleHudInput(GameplayScreenRuntime &context, const Ga
 
     if (state.quickItemPopup != QuickItemPopupKind::None)
     {
-        return handlePopupInput(context, input, *pParty, width, height, pointerAllowed, escapePressed);
+        return handlePopupInput(
+            context, input, *pParty, width, height, pointerAllowed, escapePressed, !popupWasOpen);
     }
 
     // The basebar's buttons open their popups.

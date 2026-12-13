@@ -25,6 +25,9 @@ struct GameplayInputFrame
     float mouseWheelDelta = 0.0f;
     float pointerX = 0.0f;
     float pointerY = 0.0f;
+    // Mobile builds: the pointer is the gamepad's free cursor, which nothing on the device draws, so the HUD draws
+    // it. False when a finger put the pointer there, and the touch itself shows.
+    bool gamepadCursorVisible = false;
     float relativeMouseX = 0.0f;
     float relativeMouseY = 0.0f;
     std::string textInput;

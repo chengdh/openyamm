@@ -180,6 +180,9 @@ protected:
 
     virtual void drawScreen(float deltaSeconds) = 0;
 
+    // Mobile builds: the gamepad's free cursor, which the device does not draw (see GameplayHudRenderer).
+    void drawGamepadCursor();
+
     void ensureRendererInitialized();
     void destroyRendererResources();
     const TextureHandle *findTexture(const std::string &textureName) const;

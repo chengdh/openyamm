@@ -122,6 +122,14 @@ std::string lower(std::string text)
     return text;
 }
 
+// stderr reaches the terminal on the desktop and nothing at all on Android, where a pad that never connects has to be
+// diagnosed from logcat. One line, both places.
+void gamepadLog(const std::string &line)
+{
+    std::cerr << line << '\n';
+    SDL_Log("[PAD] %s", line.c_str());
+}
+
 // The file the game writes on the first start. Its comments are the players' documentation.
 constexpr const char *DefaultConfigText = R"(# OpenYAMM 手柄键位 (gamepad bindings) - 改完重启游戏生效 / restart the game after editing.
 # 写法 / syntax:  按键 = 目标   control = target
@@ -181,6 +189,8 @@ back = inventory
 a = mouse_left
 b = mouse_right
 lt = slow_cursor
+# 删除：日志地图上的个人笔记、工作台/炼金台的槽位 / Delete: a personal note on the journal map, a bench's slots
+y = key:Delete
 # 十字键让光标跳到按钮/选项上；滚动列表、拉近拉远地图用左摇杆上下 / the D-pad snaps the cursor to buttons and
 # options; the left stick scrolls lists and zooms the map
 # off = 什么都不做（不沿用 [play] 的）/ off = do nothing, do not fall back to [play]
@@ -336,7 +346,7 @@ void GamepadInput::loadConfig()
         if (out)
         {
             out << DefaultConfigText;
-            std::cerr << "Gamepad: wrote the default " << GamepadConfigPath << '\n';
+            gamepadLog(std::string("Gamepad: wrote the default ") + GamepadConfigPath);
         }
 
         return;
@@ -469,8 +479,8 @@ void GamepadInput::loadConfig()
 
         if (!controlFromName(key, control))
         {
-            std::cerr << "Gamepad: " << GamepadConfigPath << ':' << lineNumber << ": unknown control '" << key
-                      << "'\n";
+            gamepadLog(std::string("Gamepad: ") + GamepadConfigPath + ':' + std::to_string(lineNumber)
+                + ": unknown control '" + key + "'");
             continue;
         }
 
@@ -478,8 +488,8 @@ void GamepadInput::loadConfig()
 
         if (!parseTarget(value, target))
         {
-            std::cerr << "Gamepad: " << GamepadConfigPath << ':' << lineNumber << ": unknown target '" << value
-                      << "'\n";
+            gamepadLog(std::string("Gamepad: ") + GamepadConfigPath + ':' + std::to_string(lineNumber)
+                + ": unknown target '" + value + "'");
             continue;
         }
 
@@ -499,13 +509,13 @@ void GamepadInput::ensureInitialized()
 
     if (!m_enabled)
     {
-        std::cerr << "Gamepad: off in " << GamepadConfigPath << '\n';
+        gamepadLog(std::string("Gamepad: off in ") + GamepadConfigPath);
         return;
     }
 
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
     {
-        std::cerr << "Gamepad: SDL_InitSubSystem(SDL_INIT_GAMEPAD) failed: " << SDL_GetError() << '\n';
+        gamepadLog(std::string("Gamepad: SDL_InitSubSystem(SDL_INIT_GAMEPAD) failed: ") + SDL_GetError());
         m_enabled = false;
         return;
     }
@@ -522,6 +532,8 @@ void GamepadInput::ensureInitialized()
 
         SDL_free(pIds);
     }
+
+    gamepadLog("Gamepad: ready with " + std::to_string(m_gamepads.size()) + " pad(s)");
 }
 
 void GamepadInput::openGamepad(SDL_JoystickID id)
@@ -538,12 +550,12 @@ void GamepadInput::openGamepad(SDL_JoystickID id)
 
     if (pGamepad == nullptr)
     {
-        std::cerr << "Gamepad: cannot open gamepad " << id << ": " << SDL_GetError() << '\n';
+        gamepadLog(std::string("Gamepad: cannot open gamepad ") + std::to_string(id) + ": " + SDL_GetError());
         return;
     }
 
     const char *pName = SDL_GetGamepadName(pGamepad);
-    std::cerr << "Gamepad: connected " << (pName != nullptr ? pName : "(unnamed)") << '\n';
+    gamepadLog(std::string("Gamepad: connected ") + (pName != nullptr ? pName : "(unnamed)"));
     m_gamepads.push_back({id, pGamepad});
 }
 
@@ -555,7 +567,7 @@ void GamepadInput::closeGamepad(SDL_JoystickID id)
         {
             SDL_CloseGamepad(it->pGamepad);
             m_gamepads.erase(it);
-            std::cerr << "Gamepad: disconnected\n";
+            gamepadLog("Gamepad: disconnected");
             break;
         }
     }
@@ -734,10 +746,51 @@ SDL_Window *GamepadInput::focusWindow()
     return pWindow != nullptr ? pWindow : SDL_GetMouseFocus();
 }
 
-bool GamepadInput::cursorModeNow()
+void GamepadInput::setUiPanelOpen(bool open)
 {
+    m_uiPanelOpen = open;
+}
+
+void GamepadInput::setViewport(int width, int height)
+{
+    m_viewportWidth = width > 0 ? width : 0;
+    m_viewportHeight = height > 0 ? height : 0;
+}
+
+bool GamepadInput::cursorPosition(float &x, float &y) const
+{
+    if (!m_cursorPixelValid)
+    {
+        return false;
+    }
+
+    x = m_cursorPixelX;
+    y = m_cursorPixelY;
+    return true;
+}
+
+void GamepadInput::setCursorPosition(float x, float y)
+{
+    if (m_viewportWidth <= 0 || m_viewportHeight <= 0)
+    {
+        return;
+    }
+
+    m_cursorPixelX = std::clamp(x, 0.0f, static_cast<float>(m_viewportWidth - 1));
+    m_cursorPixelY = std::clamp(y, 0.0f, static_cast<float>(m_viewportHeight - 1));
+    m_cursorPixelValid = true;
+}
+
+bool GamepadInput::cursorModeNow() const
+{
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+    // SDL's relative mouse mode is never on here, whatever the player is doing, so the desktop test would answer
+    // "cursor" for ever and the [play] table would never be read. The host's panel state is the honest signal.
+    return m_uiPanelOpen;
+#else
     SDL_Window *pWindow = focusWindow();
     return pWindow == nullptr || !SDL_GetWindowRelativeMouseMode(pWindow);
+#endif
 }
 
 GamepadInput::Resolved GamepadInput::resolveTarget(const Target &target) const
@@ -1061,6 +1114,16 @@ void GamepadInput::beginFrame(const std::array<InputBinding, KeyboardActionCount
 
     const float magnitude = std::min(1.0f, std::sqrt(stickX * stickX + stickY * stickY));
 
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+    // A panel opens with the cursor in the middle of the screen, where a desktop's would have been left by the mouse.
+    if (cursorModeNow() && !m_cursorPixelValid && m_viewportWidth > 0 && m_viewportHeight > 0)
+    {
+        m_cursorPixelX = static_cast<float>(m_viewportWidth) * 0.5f;
+        m_cursorPixelY = static_cast<float>(m_viewportHeight) * 0.5f;
+        m_cursorPixelValid = true;
+    }
+#endif
+
     if (magnitude <= m_stickDeadzone || deltaSeconds <= 0.0f)
     {
         m_cursorRemainderX = 0.0f;
@@ -1073,17 +1136,60 @@ void GamepadInput::beginFrame(const std::array<InputBinding, KeyboardActionCount
     const float response = scaled * scaled * (slowCursorHeld() ? m_slowFactor : 1.0f);
     const float directionX = stickX / magnitude;
     const float directionY = stickY / magnitude;
-    SDL_Window *pWindow = focusWindow();
 
-    if (pWindow == nullptr)
+    // While the stick is off centre, say what it is doing twice a second: a pad whose right stick reports nothing and
+    // one whose motion nothing consumes look the same on screen.
+    if (now >= m_nextStickLogNanoseconds)
+    {
+        m_nextStickLogNanoseconds = now + 500'000'000ULL;
+        SDL_Log("[PAD] rs=(%.2f,%.2f) panel=%d mode=%s", stickX, stickY, m_uiPanelOpen ? 1 : 0,
+                cursorModeNow() ? "cursor" : "view");
+    }
+
+    // Play: the right stick turns the view, as the mouse does. A panel: it drifts the free cursor. On the desktop these
+    // two are the same question as SDL's relative mouse mode; on mobile they are not (see cursorModeNow).
+    if (!cursorModeNow())
+    {
+        pendingRelativeMouseX += directionX * response * m_lookSpeed * deltaSeconds;
+        pendingRelativeMouseY += directionY * response * m_lookSpeed * deltaSeconds;
+        return;
+    }
+
+    // Only the cursor needs a window to move inside; looking at the view does not.
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+    // There is no system cursor on a phone to warp, and nothing would draw one if it moved: the host keeps the free
+    // cursor here, in window pixels, and draws it in the HUD (see cursorPosition).
+    const int width = m_viewportWidth;
+    const int height = m_viewportHeight;
+
+    if (width <= 0 || height <= 0)
     {
         return;
     }
 
-    if (SDL_GetWindowRelativeMouseMode(pWindow))
+    if (!m_cursorPixelValid)
     {
-        pendingRelativeMouseX += directionX * response * m_lookSpeed * deltaSeconds;
-        pendingRelativeMouseY += directionY * response * m_lookSpeed * deltaSeconds;
+        m_cursorPixelX = static_cast<float>(width) * 0.5f;
+        m_cursorPixelY = static_cast<float>(height) * 0.5f;
+        m_cursorPixelValid = true;
+    }
+
+    const float speed = m_cursorSpeed * static_cast<float>(height) * response * deltaSeconds;
+    m_cursorRemainderX += directionX * speed;
+    m_cursorRemainderY += directionY * speed;
+    const float stepX = std::trunc(m_cursorRemainderX);
+    const float stepY = std::trunc(m_cursorRemainderY);
+    m_cursorRemainderX -= stepX;
+    m_cursorRemainderY -= stepY;
+
+    m_cursorPixelX = std::clamp(m_cursorPixelX + stepX, 0.0f, static_cast<float>(width - 1));
+    m_cursorPixelY = std::clamp(m_cursorPixelY + stepY, 0.0f, static_cast<float>(height - 1));
+    return;
+#else
+    SDL_Window *pWindow = focusWindow();
+
+    if (pWindow == nullptr)
+    {
         return;
     }
 
@@ -1120,6 +1226,7 @@ void GamepadInput::beginFrame(const std::array<InputBinding, KeyboardActionCount
     SDL_WarpMouseInWindow(pWindow,
         std::clamp(cursorX + stepX, 0.0f, static_cast<float>(width - 1)),
         std::clamp(cursorY + stepY, 0.0f, static_cast<float>(height - 1)));
+#endif
 }
 
 uint8_t GamepadInput::dpadPressedMask() const

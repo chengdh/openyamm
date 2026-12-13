@@ -333,6 +333,7 @@ void MenuScreenBase::renderFrame(
     bgfx::setViewTransform(m_renderViewId, nullptr, projectionMatrix);
 
     drawScreen(deltaSeconds);
+    drawGamepadCursor();
     m_leftMouseDownPrevious = m_leftMouseDown;
     m_rightMouseDownPrevious = m_rightMouseDown;
     m_pInputFrame = nullptr;
@@ -1348,6 +1349,28 @@ void MenuScreenBase::applyClipRect() const
         bgfx::setScissor(uint16_t(std::max(0.0f, rect.x)), uint16_t(std::max(0.0f, rect.y)),
                          uint16_t(std::max(0.0f, rect.width)), uint16_t(std::max(0.0f, rect.height)));
     }
+}
+
+void MenuScreenBase::drawGamepadCursor()
+{
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+    if (m_pInputFrame == nullptr || !m_pInputFrame->gamepadCursorVisible || m_frameHeight <= 0)
+    {
+        return;
+    }
+
+    // The same crosshair the HUD draws, in window pixels: this view is orthographic over the whole frame.
+    const float scale = std::max(1.0f, static_cast<float>(m_frameHeight) / 480.0f);
+    const float x = m_pInputFrame->pointerX;
+    const float y = m_pInputFrame->pointerY;
+    const float arm = 9.0f * scale;
+    const float stroke = 2.0f * scale;
+    const float rim = 1.5f * scale;
+    drawSolidRect({x - arm - rim, y - stroke * 0.5f - rim, 2 * arm + 2 * rim, stroke + 2 * rim}, 0xd0000000u);
+    drawSolidRect({x - stroke * 0.5f - rim, y - arm - rim, stroke + 2 * rim, 2 * arm + 2 * rim}, 0xd0000000u);
+    drawSolidRect({x - arm, y - stroke * 0.5f, 2 * arm, stroke}, 0xffffffffu);
+    drawSolidRect({x - stroke * 0.5f, y - arm, stroke, 2 * arm}, 0xffffffffu);
+#endif
 }
 
 void MenuScreenBase::drawSolidRect(const Rect &rect, uint32_t colorAbgr)

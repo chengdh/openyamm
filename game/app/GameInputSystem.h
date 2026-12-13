@@ -18,6 +18,8 @@ namespace OpenYAMM::Game
 class GameInputSystem
 {
 public:
+    GameInputSystem();
+
     void handleSdlEvent(const SDL_Event &event);
 
     void updateFromEngineInput(
@@ -38,6 +40,9 @@ public:
     bool consumeMobileDebugConsoleToggleRequested();
     void resetRelativeMouseMotion();
     void suppressMouseButtonsUntilReleased();
+    // Mobile builds: the [play] / [cursor] split of the gamepad tables comes from whether a screen with a free cursor
+    // is up, because SDL's relative mouse mode is never on there. Call it once a frame, before updateFromEngineInput.
+    void setGamepadUiPanelOpen(bool open);
     // A window opened from play under a mouse click (a pedestal, an NPC, a house, a chest): the button that opened it
     // counts only once released, and a press in the next WindowClickGuardNanoseconds is dropped with its release, so
     // the second click of a quick double click does not land in the new window. Keys are never held back, and a
@@ -86,6 +91,8 @@ private:
     GamepadInput m_gamepad;
     std::array<bool, SDL_SCANCODE_COUNT> m_gamepadSuppressKeyUntilReleased = {};
     std::optional<std::array<float, 2>> m_mobilePointerPosition;
+    // See setGamepadUiPanelOpen: a screen with a free cursor is up, so the right stick moves it.
+    bool m_gamepadUiPanelOpen = false;
     std::string m_pendingTextInput;
     std::array<uint16_t, SDL_SCANCODE_COUNT> m_pendingKeyboardPressCounts = {};
     std::array<bool, SDL_SCANCODE_COUNT> m_previousKeyboardHeld = {};

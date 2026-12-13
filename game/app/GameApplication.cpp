@@ -55,6 +55,7 @@
 #include "game/tables/NpcDialogTable.h"
 #include "game/ui/GameplayFormationBuilder.h"
 #include "game/ui/GameplayMapEntrances.h"
+#include "game/ui/GameplayQuickItems.h"
 #include "game/ui/GameplayWebOfWorlds.h"
 #include "game/ui/GameplaySoloBarSelector.h"
 #include "game/ui/screens/ArcomageScreen.h"
@@ -16887,6 +16888,21 @@ void GameApplication::renderFrame(int width, int height, float mouseWheelDelta, 
         touchControls = m_gameSession.gameplayScreenRuntime().mobileTouchControls(width, height);
     }
 #endif
+    // The gamepad's [play] / [cursor] tables are chosen by whether a free cursor has a screen to live in: a full-screen
+    // menu owns the frame, or the HUD is showing a panel instead of the play view. Aiming a spell is not that: the
+    // player still walks while the target cursor follows the pointer, so it keeps the [play] table.
+    // The potion and scroll popups, the quick item ring, the loot summary, the formation builder and the solo bar's
+    // slot picker sit over the play view, so the HUD state stays Gameplay, but each one takes the pointer as a panel
+    // does: they need the free cursor all the same.
+    const bool hudTakesPointerOverPlay =
+        GameplayQuickItems::needsCursor(m_gameSession.gameplayScreenRuntime())
+        || m_gameSession.gameplayScreenRuntime().lootSummaryOverlayReadOnly().active
+        || GameplayFormationBuilder::isOpen(m_gameSession.gameplayScreenRuntime())
+        || GameplaySoloBarSelector::isOpen(m_gameSession.gameplayScreenRuntime())
+        || m_gameSession.gameplayScreenRuntime().readableScrollOverlayReadOnly().active;
+    m_gameInputSystem.setGamepadUiPanelOpen(
+        pActiveScreenForInput != nullptr || hudScreenStateForInput != GameplayHudScreenState::Gameplay
+        || hudTakesPointerOverPlay);
     m_gameInputSystem.updateFromEngineInput(
         width,
         height,

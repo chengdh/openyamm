@@ -3,13 +3,16 @@
 #include "engine/Localization.h"
 #include "engine/Utf8Text.h"
 
+#include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
 #include "game/gameplay/TurnBasedCombatRuntime.h"
 #include "game/ui/GameplayMm9TalkBar.h"
+#include "game/ui/GameplayUiRuntime.h"
 #include "game/ui/GameplayUiSkin.h"
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -566,5 +569,44 @@ void GameplayHudRenderer::renderGameplayHud(GameplayScreenRuntime &context, int 
         renderContextAction(context, width, height);
     }
     renderPassTurnButton(context, width, height);
+}
+
+void GameplayHudRenderer::renderGamepadCursor(GameplayScreenRuntime &context, int width, int height)
+{
+    (void)width;
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+    const GameplayInputFrame *pFrame = context.currentGameplayInputFrame();
+
+    if (pFrame == nullptr || !pFrame->gamepadCursorVisible || height <= 0)
+    {
+        return;
+    }
+
+    const std::optional<GameplayHudPaletteColor> outline =
+        context.gameplayUiRuntime().ensureHudPaletteColor(0xd0000000u);
+    const std::optional<GameplayHudPaletteColor> fill =
+        context.gameplayUiRuntime().ensureHudPaletteColor(0xffffffffu);
+
+    if (!outline || !fill)
+    {
+        return;
+    }
+
+    // A crosshair as wide as a fingertip, drawn in a rim of black so it reads over parchment and over night.
+    const float scale = std::max(1.0f, static_cast<float>(height) / 480.0f);
+    const float x = pFrame->pointerX;
+    const float y = pFrame->pointerY;
+    const float arm = 9.0f * scale;
+    const float stroke = 2.0f * scale;
+    const float rim = 1.5f * scale;
+    const std::vector<GameplayHudBatchQuad> quads = {
+        gameplayHudPaletteQuad(*outline, x - arm - rim, y - stroke * 0.5f - rim, 2 * arm + 2 * rim,
+            stroke + 2 * rim),
+        gameplayHudPaletteQuad(*outline, x - stroke * 0.5f - rim, y - arm - rim, stroke + 2 * rim,
+            2 * arm + 2 * rim),
+        gameplayHudPaletteQuad(*fill, x - arm, y - stroke * 0.5f, 2 * arm, stroke),
+        gameplayHudPaletteQuad(*fill, x - stroke * 0.5f, y - arm, stroke, 2 * arm)};
+    context.submitHudQuadBatch(quads);
+#endif
 }
 } // namespace OpenYAMM::Game

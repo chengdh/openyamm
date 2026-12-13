@@ -64,6 +64,20 @@ public:
     // saw it held.
     void endFrame();
 
+    // Mobile builds only: SDL's relative mouse mode is never on there (the touch controls steer the camera instead),
+    // so the [play] / [cursor] split cannot come from SDL_GetWindowRelativeMouseMode(). The host reports whether a
+    // screen with a free cursor is up: a HUD panel, a full-screen menu, a dialog. False means normal play.
+    void setUiPanelOpen(bool open);
+
+    // Mobile builds: the window the cursor moves in, in pixels, set once a frame before beginFrame.
+    void setViewport(int width, int height);
+    // Mobile builds: the free cursor's position in the window. SDL has no system cursor to move on Android and no
+    // pointer icon to show for it, so the host draws this one itself. False until the stick has moved it.
+    bool cursorPosition(float &x, float &y) const;
+    // Puts the cursor where the player last put it by another means (a finger on a HUD panel), so the stick picks
+    // up from there instead of jumping back to the middle of the screen.
+    void setCursorPosition(float x, float y);
+
     bool keyHeld(SDL_Scancode scancode) const;
     // The D-pad directions pressed since the last frame ended: bit 0 up, 1 down, 2 left, 3 right. Screens use them for
     // moving between buttons and tabs, whatever the controls are bound to.
@@ -143,13 +157,15 @@ private:
     bool polledControlDown(Control control) const;
     void updateAnalogControl(Control control, float value);
     bool slowCursorHeld() const;
-    static bool cursorModeNow();
+    bool cursorModeNow() const;
     static SDL_Window *focusWindow();
 
     std::array<Target, ControlCount> &table(Table which);
 
     bool m_initialized = false;
     bool m_enabled = true;
+    // See setUiPanelOpen: the mobile stand-in for SDL's relative mouse mode.
+    bool m_uiPanelOpen = false;
     std::array<Target, ControlCount> m_playTargets = {};
     std::array<Target, ControlCount> m_cursorTargets = {};
     std::array<Target, ControlCount> m_layerTargets = {};
@@ -175,6 +191,13 @@ private:
     float m_slowFactor = 0.3f;
     float m_cursorRemainderX = 0.0f;
     float m_cursorRemainderY = 0.0f;
+    // Mobile builds: the free cursor kept in window pixels (see setViewport / cursorPosition).
+    int m_viewportWidth = 0;
+    int m_viewportHeight = 0;
+    float m_cursorPixelX = 0.0f;
+    float m_cursorPixelY = 0.0f;
+    bool m_cursorPixelValid = false;
     uint64_t m_lastFrameNanoseconds = 0;
+    uint64_t m_nextStickLogNanoseconds = 0;
 };
 } // namespace OpenYAMM::Game

@@ -87,7 +87,7 @@ android {
 
         externalNativeBuild {
             cmake {
-                arguments(
+                def cmakeArguments = [
                     "-DANDROID_PLATFORM=android-23",
                     "-DANDROID_STL=c++_shared",
                     "-DOPENYAMM_SDL3_SOURCE_DIR=${sdl3SourceDir.absolutePath}",
@@ -99,7 +99,40 @@ android {
                     "-DOPENYAMM_WINDOW_HEIGHT=720",
                     "-DOPENYAMM_HOST_SHADERC=${System.getenv("OPENYAMM_HOST_SHADERC") ?: "${rootDir}/../build/openyamm_shaderc"}",
                     "-DOPENYAMM_BGFX_DEBUG=${System.getenv("OPENYAMM_BGFX_DEBUG") ?: "OFF"}"
-                )
+                ]
+
+                // Optional offline dependency sources: a build box without network access can point this at a
+                // directory holding one subfolder per FetchContent dependency, and each becomes a
+                // FETCHCONTENT_SOURCE_DIR_* argument. With it unset, CMake downloads them as usual - no build
+                // machine's layout is baked into the project.
+                def offlineDepsDir = System.getenv("OPENYAMM_DEPS_DIR")
+                if (offlineDepsDir != null && !offlineDepsDir.trim().isEmpty()) {
+                    def depsRoot = file(offlineDepsDir.trim())
+                    [
+                        "MONOCYPHER:monocypher",
+                        "ENET:enet",
+                        "LUA:lua",
+                        "FMT:fmt",
+                        "SPDLOG:spdlog",
+                        "FREETYPE:freetype",
+                        "PHYSFS:physfs",
+                        "YAML-CPP:yaml",
+                        "IMGUI:imgui",
+                        "BX:bx",
+                        "BIMG:bimg",
+                        "BGFX:bgfx",
+                        "FFMPEG:ffmpeg",
+                        "OPENYAMM_ZSTD:zstd",
+                        "OPENYAMM_ETCPAK:etcpak",
+                        "OPENYAMM_ETC2COMP:etc2comp"
+                    ].each { mapping ->
+                        def parts = mapping.split(":", 2)
+                        cmakeArguments +=
+                            "-DFETCHCONTENT_SOURCE_DIR_${parts[0]}=${new File(depsRoot, parts[1]).absolutePath}"
+                    }
+                }
+
+                arguments(*cmakeArguments)
             }
         }
     }

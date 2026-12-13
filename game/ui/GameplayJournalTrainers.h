@@ -47,6 +47,10 @@ std::string journalOwner(const GameplayScreenRuntime &context,
     const GameplayUiController::JournalScreenState &journal);
 uint32_t journalOwnerTargetAt(const GameplayScreenRuntime &context, const GameplayResolvedHudLayoutElement &page,
     float x, float y);
+// The page's own click targets as gamepad snap rectangles (GamepadSnap): the owner tabs, and on the Notes page the
+// trainer list's rows, its mastery toggles, its search well and its Close on a shown map. The D-pad walks them.
+void addJournalPageSnapRects(const GameplayScreenRuntime &context,
+    const GameplayUiController::JournalScreenState &journal, const GameplayResolvedHudLayoutElement &page);
 void renderJournalOwners(GameplayScreenRuntime &context, const GameplayUiController::JournalScreenState &journal,
     const GameplayResolvedHudLayoutElement &page, float x, float y);
 

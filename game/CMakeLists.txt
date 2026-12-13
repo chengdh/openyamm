@@ -182,7 +182,9 @@ add_library(openyamm_game STATIC
     mm9/Mm9SkillTrainer.cpp
     mm9/Mm9QuestMarkers.cpp
     data/GameDataLoader.cpp
-    outdoor/HeadlessOutdoorDiagnostics.cpp
+    # Build-only exclusion: this 38k-line translation unit peaks well past the memory the Android build box has,
+    # and nothing on the device calls it. Desktop and tool builds keep it.
+    $<$<NOT:$<PLATFORM_ID:Android>>:outdoor/HeadlessOutdoorDiagnostics.cpp>
     tables/HouseTable.cpp
     tables/IconFrameTable.cpp
     items/ItemEnchantTables.cpp

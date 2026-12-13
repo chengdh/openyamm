@@ -1,6 +1,7 @@
 #include "game/app/GameInputSystem.h"
 
 #include "game/app/MobileJoystickDirection.h"
+#include "game/gameplay/GamepadSnap.h"
 
 #include <SDL3/SDL.h>
 
@@ -66,11 +67,23 @@ void suppressButtonWhileHeld(bool physicalHeld, bool &logicalHeld, bool &suppres
 
 } // namespace
 
+GameInputSystem::GameInputSystem()
+{
+#if defined(__ANDROID__) || defined(OPENYAMM_IOS)
+    // The D-pad's snap onto a panel's buttons moves SDL's system cursor on the desktop; a phone has none, so it moves
+    // the gamepad's own (GamepadInput::setCursorPosition), which the HUD draws.
+    GamepadSnap::setCursorMover([this](float x, float y)
+        {
+            m_gamepad.setCursorPosition(x, y);
+        });
+#endif
+}
+
 void GameInputSystem::handleSdlEvent(const SDL_Event &event)
 {
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
     m_gamepad.handleSdlEvent(event);
 
+#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
     if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
         && event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT)
     {
@@ -317,11 +330,10 @@ void GameInputSystem::updateFromEngineInput(
 
     m_pendingKeyboardPressCounts.fill(0);
 
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
     // The gamepad first: its right stick warps the cursor or adds look motion before the mouse is read below.
+    m_gamepad.setViewport(screenWidth, screenHeight);
     m_gamepad.beginFrame(settings.keyboard.bindings, m_pendingRelativeMouseX, m_pendingRelativeMouseY);
     m_frame.gamepadDpadPressed = m_gamepad.dpadPressedMask();
-#endif
 
     int keyboardStateCount = 0;
     const bool *pKeyboardState = SDL_GetKeyboardState(&keyboardStateCount);
@@ -347,7 +359,6 @@ void GameInputSystem::updateFromEngineInput(
         }
     }
 
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
     // Keys the gamepad holds count as held keys (its press events already went through handleSdlEvent).
     // Same rule as the physical keyboard above: a key held while gameplay input was blocked stays ignored until it is
     // released, so the Start (Escape) that opened a menu cannot close it again a frame later.
@@ -368,7 +379,6 @@ void GameInputSystem::updateFromEngineInput(
             m_frame.keyboardHeld[scancode] = true;
         }
     }
-#endif
 
     float pointerX = 0.0f;
     float pointerY = 0.0f;
@@ -376,16 +386,10 @@ void GameInputSystem::updateFromEngineInput(
     m_frame.pointerX = pointerX;
     m_frame.pointerY = pointerY;
 
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
     // The gamepad's mouse buttons (A and B over a free cursor) count as the mouse's own.
     const bool physicalLeftMouseButtonHeld = (mouseButtons & SDL_BUTTON_LMASK) != 0 || m_gamepad.mouseButtonHeld(0);
     const bool physicalRightMouseButtonHeld = (mouseButtons & SDL_BUTTON_RMASK) != 0 || m_gamepad.mouseButtonHeld(2);
     const bool physicalMiddleMouseButtonHeld = (mouseButtons & SDL_BUTTON_MMASK) != 0 || m_gamepad.mouseButtonHeld(1);
-#else
-    const bool physicalLeftMouseButtonHeld = (mouseButtons & SDL_BUTTON_LMASK) != 0;
-    const bool physicalRightMouseButtonHeld = (mouseButtons & SDL_BUTTON_RMASK) != 0;
-    const bool physicalMiddleMouseButtonHeld = (mouseButtons & SDL_BUTTON_MMASK) != 0;
-#endif
     bool leftMouseButtonHeld = !blockGameplayInput && physicalLeftMouseButtonHeld;
     bool rightMouseButtonHeld = !blockGameplayInput && physicalRightMouseButtonHeld;
     bool middleMouseButtonHeld = !blockGameplayInput && physicalMiddleMouseButtonHeld;
@@ -479,8 +483,17 @@ void GameInputSystem::updateFromEngineInput(
 #endif
 
 #if defined(__ANDROID__) || defined(OPENYAMM_IOS)
-    m_frame.relativeMouseX = 0.0f;
-    m_frame.relativeMouseY = 0.0f;
+    // Touch never turns on SDL's relative mouse mode, so the frame starts with no relative motion of its own; a drag
+    // adds its deltas further down. The gamepad's right stick is the other source: it adds its look motion here, or
+    // the [play] table's view turn would be dropped before the camera ever saw it.
+    const float mouseSensitivityScaleMobile =
+        static_cast<float>(std::clamp(settings.mouseSensitivity, 0, 100)) / 100.0f;
+    m_frame.relativeMouseX = blockGameplayInput ? 0.0f : m_pendingRelativeMouseX * mouseSensitivityScaleMobile;
+    m_frame.relativeMouseY = blockGameplayInput
+        ? 0.0f
+        : (settings.invertMouseY ? -m_pendingRelativeMouseY : m_pendingRelativeMouseY) * mouseSensitivityScaleMobile;
+    m_pendingRelativeMouseX = 0.0f;
+    m_pendingRelativeMouseY = 0.0f;
 #else
     const float relativeMouseX = m_pendingRelativeMouseX;
     const float relativeMouseY = m_pendingRelativeMouseY;
@@ -1026,6 +1039,22 @@ void GameInputSystem::updateFromEngineInput(
         m_mobilePointerPosition = std::array<float, 2>{
             m_frame.pointerX / static_cast<float>(screenWidth),
             m_frame.pointerY / static_cast<float>(screenHeight)};
+        // A finger on a panel put the free cursor there; the stick carries on from that spot.
+        m_gamepad.setCursorPosition(m_frame.pointerX, m_frame.pointerY);
+    }
+    else if (m_gamepadUiPanelOpen)
+    {
+        // No finger this frame: a panel leaves the player a free cursor, and the right stick moves it in window
+        // pixels (GamepadInput). Nothing on the device draws that cursor, so the HUD does.
+        float gamepadCursorX = 0.0f;
+        float gamepadCursorY = 0.0f;
+
+        if (m_gamepad.cursorPosition(gamepadCursorX, gamepadCursorY))
+        {
+            m_frame.pointerX = gamepadCursorX;
+            m_frame.pointerY = gamepadCursorY;
+            m_frame.gamepadCursorVisible = true;
+        }
     }
 #else
     static_cast<void>(mobileGameplayTouchControlsEnabled);
@@ -1056,9 +1085,7 @@ void GameInputSystem::updateFromEngineInput(
     m_previousRightMouseButtonHeld = rightMouseButtonHeld;
     m_previousMiddleMouseButtonHeld = middleMouseButtonHeld;
 
-#if !defined(__ANDROID__) && !defined(OPENYAMM_IOS)
     m_gamepad.endFrame();
-#endif
 }
 
 const GameplayInputFrame &GameInputSystem::frame() const
@@ -1077,6 +1104,12 @@ void GameInputSystem::resetRelativeMouseMotion()
     m_pendingRelativeMouseY = 0.0f;
     m_frame.relativeMouseX = 0.0f;
     m_frame.relativeMouseY = 0.0f;
+}
+
+void GameInputSystem::setGamepadUiPanelOpen(bool open)
+{
+    m_gamepadUiPanelOpen = open;
+    m_gamepad.setUiPanelOpen(open);
 }
 
 void GameInputSystem::suppressMouseButtonsUntilReleased()

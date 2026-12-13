@@ -2,6 +2,7 @@
 
 #include "engine/Localization.h"
 #include "engine/Utf8Text.h"
+#include "game/gameplay/GamepadSnap.h"
 #include "game/gameplay/GameplayInputFrame.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
 #include "game/gameplay/MasteryTeacherDialog.h"
@@ -919,6 +920,62 @@ uint32_t journalOwnerTargetAt(const GameplayScreenRuntime &context, const Gamepl
         if (tabRect(page, i, count).contains(x, y))
             return i < continents.size() ? continents[i].id : JournalSharedOwner;
     return 0;
+}
+
+void addJournalPageSnapRects(const GameplayScreenRuntime &context,
+    const GameplayUiController::JournalScreenState &journal, const GameplayResolvedHudLayoutElement &page)
+{
+    // The owner tabs: the party's continents, then Shared.
+    if (journalOwnerTabsShown(journal))
+    {
+        const size_t count = journalContinents(context).size() + 1;
+
+        for (size_t index = 0; index < count; ++index)
+        {
+            const Rect tab = tabRect(page, index, count);
+            GamepadSnap::add(tab.x, tab.y, tab.width, tab.height);
+            // A row: the D-pad's left and right walk it while the cursor is on a tab, which those directions cannot
+            // do elsewhere on the page (they change the journal's view there).
+            GamepadSnap::addRow(tab.x, tab.y, tab.width, tab.height);
+        }
+    }
+
+    if (!journalTrainersShown(journal))
+    {
+        return;
+    }
+
+    if (journalTrainerMapShown(journal))
+    {
+        const Rect close = closeRect(page);
+        const Rect map = mapRect(page);
+        GamepadSnap::add(close.x, close.y, close.width, close.height);
+        GamepadSnap::add(map.x, map.y, map.width, map.height);
+        return;
+    }
+
+    for (size_t index = 0; index < 3; ++index)
+    {
+        const Rect toggle = toggleRect(page, index);
+        GamepadSnap::add(toggle.x, toggle.y, toggle.width, toggle.height);
+    }
+
+    const Rect search = searchRect(page);
+    GamepadSnap::add(search.x, search.y, search.width, search.height);
+
+    // The list's rows, laid out as the hit test lays them out (it needs the fonts, which only a renderable context has).
+    GameplayScreenRuntime &mutableContext = const_cast<GameplayScreenRuntime &>(context);
+    const Painter paint(mutableContext, page);
+    const FinderModel model = buildModel(context, journal, paint);
+    const std::vector<PlacedRow> rows = placeRows(model, clampedPage(model, journal.trainerPage), page);
+
+    for (const PlacedRow &row : rows)
+    {
+        if (row.pRow->pEntry != nullptr)
+        {
+            GamepadSnap::add(row.area.x, row.area.y, row.area.width, row.area.height);
+        }
+    }
 }
 
 void renderJournalOwners(GameplayScreenRuntime &context, const GameplayUiController::JournalScreenState &journal,
