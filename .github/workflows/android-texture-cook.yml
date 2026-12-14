@@ -1,0 +1,84 @@
+# One-shot: refresh the Android cooked-texture overlay after a desktop-only model cook.
+# The desktop model commits (new creatures, pruning unreferenced textures) update assets_dev but not
+# assets_cooked/android, so the Packages workflow's Content packs (android) fails the profile-texture match.
+# This job runs the official tools/cook_android.sh in the full repo with the source-assets submodule and pushes the
+# resulting assets_cooked/android changes to a branch for review.
+name: Cook Android textures
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_branch:
+        description: "Branch to push the cooked textures to"
+        required: false
+        default: "fix/android-texture-cook"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cook-android-textures
+  cancel-in-progress: false
+
+jobs:
+  cook:
+    name: Cook and verify Android textures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 8
+    steps:
+      - name: Check out the full repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: true
+          submodules: false
+
+      - name: Check out the source-assets submodule over HTTPS
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # .gitmodules uses an SSH URL that needs a deploy key; the repository is public, so rewrite to HTTPS and
+          # check out the exact commit pinned by the superproject.
+          git config --global url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf "git@github.com:"
+          sha=$(git ls-tree HEAD assets_source | awk '{print $3}')
+          git init assets_source
+          git -C assets_source remote add origin https://github.com/pjasicek/openyamm-source-assets.git
+          git -C assets_source fetch --depth 1 origin "$sha"
+          git -C assets_source checkout --detach FETCH_HEAD
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ninja-build libgl1-mesa-dev libx11-dev libxext-dev
+
+      # The host build only needs the tools; all SDL backends are off, as in the Packages workflow's host-shaderc build.
+      - name: Configure the host build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DOPENYAMM_BUILD_DESKTOP_EXECUTABLE=OFF -DOPENYAMM_BUILD_TESTS=OFF \
+            -DOPENYAMM_BUILD_TOOLS=ON -DSDL_ALSA=OFF -DSDL_JACK=OFF -DSDL_KMSDRM=OFF -DSDL_PIPEWIRE=OFF \
+            -DSDL_PULSEAUDIO=OFF -DSDL_SNDIO=OFF -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_WAYLAND=OFF -DSDL_X11=OFF
+
+      - name: Cook and verify every Android texture
+        run: tools/cook_android.sh
+
+      - name: Show the changes
+        run: |
+          git status --short
+          git diff --stat
+
+      - name: Push the cooked textures
+        env:
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+        run: |
+          if git diff --quiet -- assets_cooked/android; then
+            echo "No Android texture changes: nothing to push."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets_cooked/android
+          git commit -m "Cook Android textures for the MM6-MM8 creature reworks"
+          git push origin "HEAD:${TARGET_BRANCH}"
