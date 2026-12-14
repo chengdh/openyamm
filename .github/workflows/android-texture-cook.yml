@@ -48,6 +48,14 @@ jobs:
           git -C assets_source fetch --depth 1 origin "$sha"
           git -C assets_source checkout --detach FETCH_HEAD
 
+      - name: Set up Python and the cook scripts' dependencies
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install the Python modules the cook tools import
+        run: python3 -m pip install --break-system-packages numpy pillow pyyaml
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
