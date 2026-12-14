@@ -85,6 +85,25 @@ public:
     // 0 left, 1 middle, 2 right.
     bool mouseButtonHeld(size_t buttonIndex) const;
 
+    // Shakes every connected pad (a hit the player took or landed). `strength` is 0-1, scaled by the gamepad.ini
+    // rumble_strength option; `durationSeconds` is how long it runs. A no-op while the pad subsystem is off, rumble is
+    // off in gamepad.ini, or no pad is connected.
+    void rumble(float strength, float durationSeconds);
+
+    // The GamepadInput the game is using now, for a hit any subsystem can ask to shake the pad for (gamepadRumble);
+    // null until a pad subsystem has been started.
+    static GamepadInput *activeInstance();
+
+    // Whether the pad subsystem is on and at least one pad is connected: the host draws the key hint line only then.
+    bool isConnected() const;
+    // The name of the control the [play] table binds to `action` (its gamepad.ini key, "X" for attack by default),
+    // or an empty string when no control maps to it. A hint line such as "X Attack" reads the walkabout mapping, the
+    // one a new pad player wants, whatever screen is up; rebinding the action in settings.ini does not change the
+    // control, only what it presses.
+    std::string boundControlLabel(KeyboardAction action) const;
+    // gamepad.ini [options] hints: whether the host may draw the key hint line.
+    bool hintsEnabled() const;
+
 private:
     enum class TargetKind : uint8_t
     {
@@ -189,6 +208,11 @@ private:
     // Cursor speed at full deflection, in window heights per second.
     float m_cursorSpeed = 1.1f;
     float m_slowFactor = 0.3f;
+    // Whether a hit shakes the pad (gamepad.ini [options] rumble), and the fraction of the requested strength it uses.
+    bool m_rumbleEnabled = true;
+    float m_rumbleStrength = 0.4f;
+    // gamepad.ini [options] hints: whether the host draws the key hint line on a connected pad.
+    bool m_hintsEnabled = true;
     float m_cursorRemainderX = 0.0f;
     float m_cursorRemainderY = 0.0f;
     // Mobile builds: the free cursor kept in window pixels (see setViewport / cursorPosition).
@@ -199,5 +223,11 @@ private:
     bool m_cursorPixelValid = false;
     uint64_t m_lastFrameNanoseconds = 0;
     uint64_t m_nextStickLogNanoseconds = 0;
+    // The GamepadInput started first, for gamepadRumble (activeInstance).
+    static GamepadInput *s_activeInstance;
 };
+
+// A hit any subsystem (the party taking damage, a combat hit landing) can ask the pad to shake for, without a handle
+// to the input system: a no-op with no gamepad in use.
+void gamepadRumble(float strength, float durationSeconds);
 } // namespace OpenYAMM::Game

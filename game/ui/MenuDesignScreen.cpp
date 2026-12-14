@@ -1,6 +1,10 @@
 #include "game/ui/MenuDesignScreen.h"
 
+#include "game/app/GamepadInput.h"
+#include "game/gameplay/GamepadSnap.h"
+
 #include "engine/FontAsset.h"
+#include "engine/Localization.h"
 #include "engine/Utf8Text.h"
 #include "game/audio/GameAudioSystem.h"
 #include "game/audio/SoundIds.h"
@@ -225,18 +229,9 @@ void MenuDesignScreen::moveCursorWithDpad()
         return;
     }
 
-    SDL_Window *pWindow = SDL_GetKeyboardFocus();
-
-    if (pWindow == nullptr)
-    {
-        pWindow = SDL_GetMouseFocus();
-    }
-
-    if (pWindow != nullptr)
-    {
-        SDL_WarpMouseInWindow(
-            pWindow, centerX(m_navRectsPrevious[best]), centerY(m_navRectsPrevious[best]));
-    }
+    // Desktop builds warp SDL's system cursor; mobile builds have none, so the host's cursor mover writes the
+    // self-drawn cursor (GamepadInput::setCursorPosition). Same landing point everywhere.
+    GamepadSnap::moveTo(centerX(m_navRectsPrevious[best]), centerY(m_navRectsPrevious[best]));
 }
 
 bool MenuDesignScreen::focused(const std::string &id) const
@@ -395,6 +390,66 @@ void MenuDesignScreen::drawDesign()
             label(id, element.labelText);
         }
     }
+    drawGamepadHints();
+}
+
+void MenuDesignScreen::drawGamepadHints()
+{
+    if (modalOpen() || m_textEditing)
+    {
+        return;
+    }
+
+    const GamepadInput *pGamepad = GamepadInput::activeInstance();
+
+    if (pGamepad == nullptr || !pGamepad->isConnected() || !pGamepad->hintsEnabled())
+    {
+        return;
+    }
+
+    const auto bound = [pGamepad](KeyboardAction action)
+    {
+        const std::string control = pGamepad->boundControlLabel(action);
+        return control.empty() ? std::string() : control + " " + Engine::tr(keyboardBindingDefinition(action).label);
+    };
+    std::vector<std::string> parts;
+
+    for (const KeyboardAction action :
+        {KeyboardAction::Attack, KeyboardAction::Cast, KeyboardAction::Jump, KeyboardAction::Inventory})
+    {
+        const std::string part = bound(action);
+
+        if (!part.empty())
+        {
+            parts.push_back(part);
+        }
+    }
+
+    if (parts.empty())
+    {
+        return;
+    }
+
+    std::string text;
+
+    for (size_t index = 0; index < parts.size(); ++index)
+    {
+        if (index > 0)
+        {
+            text += "  ·  ";
+        }
+        text += parts[index];
+    }
+
+    const float unit = designScale();
+    const int faceHeight = std::max(1, fontHeight("menu_arrus"));
+    const float scale = unit * 10.5f / static_cast<float>(faceHeight);
+    const float textWidth = measureTextWidth("menu_arrus", text, scale);
+    const Rect strip{std::max(0.0f, (frameWidth() - textWidth - 16.0f * unit) * 0.5f),
+        frameHeight() - 26.0f * unit - 6.0f * unit, textWidth + 16.0f * unit, 26.0f * unit};
+    drawSolidRect(strip, 0xc012120du);
+    const float textY = strip.y + (strip.height - scale * static_cast<float>(faceHeight)) * 0.5f;
+    drawText("menu_arrus", text, strip.x + 8.0f * unit, textY, 0xffc6dfeau, scale, true);
 }
 
 // The lines of one paragraph word-wrapped to width (pixels); an empty paragraph is one empty line. Any run of

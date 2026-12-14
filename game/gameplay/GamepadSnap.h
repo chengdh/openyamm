@@ -71,6 +71,33 @@ inline void addRow(float x, float y, float width, float height)
     }
 }
 
+// Moves the cursor to a point: the host's own cursor mover on mobile builds (the gamepad's self-drawn cursor,
+// GamepadInput::setCursorPosition), SDL's system cursor otherwise. Everything a gamepad snap or a menu D-pad walk
+// lands on goes through here, so a phone and a desktop put the cursor in the same place.
+inline bool moveTo(float x, float y)
+{
+    if (cursorMover())
+    {
+        cursorMover()(x, y);
+        return true;
+    }
+
+    SDL_Window *pWindow = SDL_GetKeyboardFocus();
+
+    if (pWindow == nullptr)
+    {
+        pWindow = SDL_GetMouseFocus();
+    }
+
+    if (pWindow == nullptr)
+    {
+        return false;
+    }
+
+    SDL_WarpMouseInWindow(pWindow, x, y);
+    return true;
+}
+
 namespace Detail
 {
 // mask: bit 0 up, 1 down, 2 left, 3 right (GameplayInputFrame::gamepadDpadPressed); only the directions in `allowed`
@@ -93,32 +120,6 @@ inline bool handleList(std::vector<Rect> &pool, uint8_t mask, float pointerX, fl
 
     const auto centerX = [](const Rect &rect) { return rect.x + rect.width * 0.5f; };
     const auto centerY = [](const Rect &rect) { return rect.y + rect.height * 0.5f; };
-    const auto moveTo = [](const Rect &rect)
-    {
-        const float targetX = rect.x + rect.width * 0.5f;
-        const float targetY = rect.y + rect.height * 0.5f;
-
-        if (cursorMover())
-        {
-            cursorMover()(targetX, targetY);
-            return true;
-        }
-
-        SDL_Window *pWindow = SDL_GetKeyboardFocus();
-
-        if (pWindow == nullptr)
-        {
-            pWindow = SDL_GetMouseFocus();
-        }
-
-        if (pWindow == nullptr)
-        {
-            return false;
-        }
-
-        SDL_WarpMouseInWindow(pWindow, targetX, targetY);
-        return true;
-    };
     int current = -1;
 
     for (size_t index = 0; index < candidates.size(); ++index)
@@ -175,7 +176,7 @@ inline bool handleList(std::vector<Rect> &pool, uint8_t mask, float pointerX, fl
 
         const int entry = ahead >= 0 ? ahead : near;
 
-        return entry >= 0 && moveTo(candidates[entry]);
+        return entry >= 0 && GamepadSnap::moveTo(centerX(candidates[entry]), centerY(candidates[entry]));
     }
 
     int best = -1;
@@ -251,7 +252,7 @@ inline bool handleList(std::vector<Rect> &pool, uint8_t mask, float pointerX, fl
         return false;
     }
 
-    return moveTo(candidates[best]);
+    return GamepadSnap::moveTo(centerX(candidates[best]), centerY(candidates[best]));
 }
 } // namespace Detail
 

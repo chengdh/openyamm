@@ -86,6 +86,9 @@ class MenuDesignScreen : public MenuScreenBase
     std::vector<Rect> m_navRects;
     std::vector<Rect> m_navRectsPrevious;
     void moveCursorWithDpad();
+    // A small line at the bottom of the menu, only when a gamepad is connected and gamepad.ini [options] hints is on:
+    // the [play] table's core bindings ("X Attack · B Jump"), so a new pad player sees what the buttons do.
+    void drawGamepadHints();
     std::optional<Rect> m_revealFocus;
     std::optional<float> m_scrollDragOffset;
     struct ContentDrag

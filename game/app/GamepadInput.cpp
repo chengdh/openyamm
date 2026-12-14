@@ -75,6 +75,16 @@ bool controlFromName(const std::string &name, GamepadInput::Control &control)
     return false;
 }
 
+// The short name a hint line shows for a control ("X", "LB", "DPAD-UP"), in the enum's order.
+const char *controlDisplayLabel(GamepadInput::Control control)
+{
+    static constexpr const char *Labels[GamepadInput::ControlCount] = {
+        "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "BACK", "START",
+        "LS", "RS", "DPAD-UP", "DPAD-DOWN", "DPAD-LEFT", "DPAD-RIGHT",
+        "LS-UP", "LS-DOWN", "LS-LEFT", "LS-RIGHT"};
+    return Labels[static_cast<size_t>(control)];
+}
+
 bool buttonControl(uint8_t button, GamepadInput::Control &control)
 {
     switch (static_cast<SDL_GamepadButton>(button))
@@ -159,6 +169,12 @@ look_speed = 900
 cursor_speed = 1.1
 # slow_cursor 按住时的倍率 / slow cursor factor
 slow_factor = 0.3
+# 受伤/命中时振动 / rumble when a hit lands or lands on the party; off to silence the pad
+rumble = on
+# 振动强度 (0-1)，再乘调用处的强度 / rumble strength 0-1, scaled by the caller's strength
+rumble_strength = 0.4
+# 菜单底部显示手柄按键提示（A=攻击之类）/ a small key hint line on the menus when a pad is connected
+hints = on
 
 # 走路（视角模式）/ walking about with mouse look
 [play]
@@ -446,6 +462,20 @@ void GamepadInput::loadConfig()
             {
                 number(m_slowFactor, 0.05f, 1.0f);
             }
+            else if (key == "rumble")
+            {
+                const std::string flag = lower(value);
+                m_rumbleEnabled = !(flag == "off" || flag == "false" || flag == "0" || flag == "no");
+            }
+            else if (key == "rumble_strength")
+            {
+                number(m_rumbleStrength, 0.0f, 1.0f);
+            }
+            else if (key == "hints")
+            {
+                const std::string flag = lower(value);
+                m_hintsEnabled = !(flag == "off" || flag == "false" || flag == "0" || flag == "no");
+            }
 
             continue;
         }
@@ -506,6 +536,12 @@ void GamepadInput::ensureInitialized()
 
     m_initialized = true;
     loadConfig();
+
+    // A hit elsewhere in the game can shake the pad through gamepadRumble, without a handle to the input system.
+    if (s_activeInstance == nullptr)
+    {
+        s_activeInstance = this;
+    }
 
     if (!m_enabled)
     {
@@ -1251,5 +1287,67 @@ bool GamepadInput::keyHeld(SDL_Scancode scancode) const
 bool GamepadInput::mouseButtonHeld(size_t buttonIndex) const
 {
     return buttonIndex < m_mouseHeldCounts.size() && m_mouseHeldCounts[buttonIndex] != 0;
+}
+
+GamepadInput *GamepadInput::s_activeInstance = nullptr;
+
+GamepadInput *GamepadInput::activeInstance()
+{
+    return s_activeInstance;
+}
+
+void GamepadInput::rumble(float strength, float durationSeconds)
+{
+    if (!m_enabled || !m_rumbleEnabled || m_gamepads.empty())
+    {
+        return;
+    }
+
+    const float scaled = std::clamp(strength * m_rumbleStrength, 0.0f, 1.0f);
+    const uint16_t magnitude = static_cast<uint16_t>(scaled * 65535.0f);
+    const uint32_t durationMilliseconds = static_cast<uint32_t>(std::max(0.0f, durationSeconds) * 1000.0f);
+
+    for (const OpenGamepad &open : m_gamepads)
+    {
+        SDL_RumbleGamepad(open.pGamepad, magnitude, magnitude, durationMilliseconds);
+    }
+}
+
+void gamepadRumble(float strength, float durationSeconds)
+{
+    if (GamepadInput *pActive = GamepadInput::activeInstance())
+    {
+        pActive->rumble(strength, durationSeconds);
+    }
+}
+
+bool GamepadInput::isConnected() const
+{
+    return m_initialized && m_enabled && !m_gamepads.empty();
+}
+
+std::string GamepadInput::boundControlLabel(KeyboardAction action) const
+{
+    if (!m_initialized)
+    {
+        return {};
+    }
+
+    for (size_t index = 0; index < ControlCount; ++index)
+    {
+        const Target &target = m_playTargets[index];
+
+        if (target.kind == TargetKind::Action && target.action == action)
+        {
+            return controlDisplayLabel(static_cast<Control>(index));
+        }
+    }
+
+    return {};
+}
+
+bool GamepadInput::hintsEnabled() const
+{
+    return m_hintsEnabled;
 }
 } // namespace OpenYAMM::Game

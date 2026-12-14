@@ -1,0 +1,96 @@
+# Builds the game on the gamepad UI branch: a Linux desktop compile plus the no-content unit tests, so a gamepad
+# change is verified before it is proposed upstream. The full multi-platform Packages workflow (packages.yml) still
+# builds and releases every package on main.
+name: Gamepad branch build
+
+on:
+  push:
+    branches:
+      - pr59-gamepad-ui
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gamepad-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+      CC: gcc-13
+      CXX: g++-13
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /CMakeLists.txt
+            /LICENSE
+            /COPYRIGHT
+            /cmake/
+            /core/
+            /engine/
+            /game/
+            /third_party/cgltf/
+            /packaging/
+            /tests/
+            /third_party/doctest/
+            /tools/LegacyLuaExport.cpp
+            /tools/LegacyLuaExport.h
+            /tools/legacy_events/
+            /tools/openyamm_shaderc_stubs.cpp
+            /tools/cook_sprite_atlases_main.cpp
+            /tools/SpriteAtlasEncode.cpp
+            /tools/SpriteAtlasEncode.h
+            /tools/TextureBlockEncode.cpp
+            /tools/TextureBlockEncode.h
+            /tools/cook_model_textures_main.cpp
+            /tools/CookModelGeometry.cpp
+            /tools/CookModelGeometry.h
+            /tools/package_runtime_assets.py
+            /tools/runtime_packs.py
+            /tools/packaging/
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # GCC 13 for C++20; its libstdc++ is linked statically. SDL needs the headers of every display and audio backend
+      # it loads at runtime; a missing one would silently drop that backend. Launchpad's PPA answers many downloads with
+      # 503 at busy times, so apt retries each file.
+      - name: Install the toolchain and SDL backend headers
+        run: |
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          sudo apt-get -o Acquire::Retries=20 update
+          sudo apt-get -o Acquire::Retries=20 install --no-install-recommends -y gcc-13 g++-13 ninja-build pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxkbcommon-dev \
+            libwayland-dev libwayland-bin wayland-protocols libdecor-0-dev libegl-dev libgl-dev libgles-dev \
+            libdrm-dev libgbm-dev libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev \
+            libusb-1.0-0-dev libibus-1.0-dev
+          "$CC" --version | head -n 1
+          "$CXX" --version | head -n 1
+
+      - name: Build the game and the unit tests
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DOPENYAMM_BUILD_DESKTOP_EXECUTABLE=ON -DOPENYAMM_BUILD_TESTS=ON \
+            -DOPENYAMM_BUILD_TOOLS=OFF -DOPENYAMM_COOK_ON_BUILD=OFF -DOPENYAMM_STATIC_LIBSTDCXX=ON \
+            -DOPENYAMM_RUNTIME_SHADER_PATH=runtime/shaders -DOPENYAMM_RELEASE_THIN=ON \
+            -DOPENYAMM_RELEASE_VERSION=nightly
+          cmake --build build --target openyamm openyamm_unit_tests
+
+      # The tests that need no game content: updater, installation layout and user data.
+      - name: Run the installation unit tests
+        run: >-
+          ./build/tests/openyamm_unit_tests
+          --source-file='*UpdaterTests.cpp,*UserDataPathsTests.cpp,*LogFileTests.cpp,*AssetPackIndexTests.cpp,*SettingsFileTests.cpp'

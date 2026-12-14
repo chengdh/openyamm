@@ -1,4 +1,5 @@
 #include "game/ui/GameplayHudGeometry.h"
+#include "game/app/GamepadInput.h"
 #include "engine/Localization.h"
 #include "game/ui/GameplayUiSkin.h"
 #include "game/ui/GameplayPortraitGems.h"
@@ -491,6 +492,10 @@ float updatePortraitHealthTrail(GameplayPortraitMeterState &meter, float health,
     {
         meter.damageFrom = meter.health;
         meter.damagedTicks = nowTicks;
+        // The pad shakes on the party taking a hit (gamepad.ini [options] rumble), scaled by how big the loss was:
+        // a graze tickles, a drop that closes on death hits hard. A no-op without a gamepad or with rumble off.
+        const float loss = std::clamp(meter.health - health, 0.0f, 1.0f);
+        gamepadRumble(0.5f + 0.5f * loss, 0.18f);
     }
     meter.health = health;
     return health + std::max(0.0f, meter.damageFrom - health)
