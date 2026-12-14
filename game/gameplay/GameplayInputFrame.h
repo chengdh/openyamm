@@ -26,7 +26,8 @@ struct GameplayInputFrame
     float pointerX = 0.0f;
     float pointerY = 0.0f;
     // Mobile builds: the pointer is the gamepad's free cursor, which nothing on the device draws, so the HUD draws
-    // it. False when a finger put the pointer there, and the touch itself shows.
+    // it. False when a plain touch put the pointer there and the finger itself shows; true for the inspect pointer
+    // (a second finger or a long press under a popup), which needs the crosshair over the inspect card.
     bool gamepadCursorVisible = false;
     float relativeMouseX = 0.0f;
     float relativeMouseY = 0.0f;

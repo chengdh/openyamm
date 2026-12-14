@@ -3870,6 +3870,41 @@ bool GameplayOverlayInputController::handleJournalOverlayInput(
 
 namespace
 {
+// A gamepad's D-pad walks the chest panel's buttons the same way the pointer clicks them: register their resolved
+// rectangles, then let GamepadSnap move the cursor. A (mouse_left in [cursor]) activates whatever it lands on, so the
+// Take All / Take Gold / Inventory / Close buttons need no new key bindings.
+void snapChestButtons(GameplayScreenRuntime &view, const GameplayInputFrame &input)
+{
+    if (input.gamepadDpadPressed == 0)
+    {
+        return;
+    }
+
+    static constexpr const char *ButtonIds[] = {
+        "ChestTakeAllButton", "ChestTakeGoldButton", "ChestInventoryButton", "ChestCloseButton"};
+    GamepadSnap::clear();
+
+    for (const char *pId : ButtonIds)
+    {
+        const GameplayScreenRuntime::HudLayoutElement *pLayout = view.findHudLayoutElement(pId);
+
+        if (pLayout == nullptr)
+        {
+            continue;
+        }
+
+        const std::optional<GameplayScreenRuntime::ResolvedHudLayoutElement> resolved =
+            view.resolveHudLayoutElement(pId, input.screenWidth, input.screenHeight, pLayout->width, pLayout->height);
+
+        if (resolved)
+        {
+            GamepadSnap::add(resolved->x, resolved->y, resolved->width, resolved->height);
+        }
+    }
+
+    GamepadSnap::handle(input.gamepadDpadPressed, input.pointerX, input.pointerY, 15);
+}
+
 // The MM9 conversation bar's keys: Up and Down (and the wheel) move through its rows in their shown order, the exit
 // row last; 1-9 and 0 choose a row at once.
 void handleMm9TalkKeys(GameplayScreenRuntime &view, const GameplayInputFrame &input)
@@ -5365,6 +5400,11 @@ void GameplayOverlayInputController::handleLootOverlayInput(
 
                 return {};
             };
+
+        // The gamepad D-pad moves the cursor onto Take All / Take Gold / the party's packs / Close; activating it is
+        // the existing [cursor] mouse_left target (A), so no extra binding or keyboard action is needed.
+        snapChestButtons(view, input);
+
         const bool inventoryNestedOverlayActive =
             view.inventoryNestedOverlay().active
             && view.inventoryNestedOverlay().mode == GameplayUiController::InventoryNestedOverlayMode::ChestTransfer

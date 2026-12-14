@@ -1066,6 +1066,38 @@ void GamepadInput::setControl(Control control, bool down)
     state.resolved = {};
 }
 
+void GamepadInput::reconcileModeChange()
+{
+    const bool cursorMode = cursorModeNow();
+
+    if (cursorMode == m_previousCursorMode)
+    {
+        return;
+    }
+
+    m_previousCursorMode = cursorMode;
+
+    // A control held across the flip resolved its target on press and kept it. Release that target, then resolve the
+    // same hold against the new mode so its key (or mouse button) follows the table now in effect. Skipping the layer
+    // button: a held layer key must keep the layer active across the flip; its own target was resolved on its tap.
+    for (size_t index = 0; index < ControlCount; ++index)
+    {
+        const Control control = static_cast<Control>(index);
+        ControlState &state = m_controls[index];
+
+        if (!state.down || state.releaseDeferred
+            || (m_layerEnabled && control == m_layerButton))
+        {
+            continue;
+        }
+
+        apply(state.resolved, false);
+        const Resolved resolved = resolve(control);
+        state.resolved = resolved;
+        apply(resolved, true);
+    }
+}
+
 void GamepadInput::endFrame()
 {
     for (size_t scancode = 0; scancode < m_keyEventDown.size(); ++scancode)
@@ -1121,6 +1153,10 @@ void GamepadInput::beginFrame(const std::array<InputBinding, KeyboardActionCount
         const Control control = static_cast<Control>(index);
         setControl(control, polledControlDown(control));
     }
+
+    // A panel opening or closing can flip the table under a still-held control; re-resolve it before the frame reads
+    // its key, or the hold keeps pressing the old mode's target and the new binding looks dead.
+    reconcileModeChange();
 
     // Held wheel controls scroll on, as a mouse wheel turned steadily.
     for (ControlState &state : m_controls)

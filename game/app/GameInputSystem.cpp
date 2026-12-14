@@ -1034,27 +1034,49 @@ void GameInputSystem::updateFromEngineInput(
         leftMouseButtonHeld = false;
     }
 
-    if (hasMobilePointerInput && screenWidth > 0 && screenHeight > 0)
+    // A panel leaves the player a free cursor, moved by the right stick in window pixels (GamepadInput). Nothing on
+    // the device draws that cursor, so the HUD does. Whether a finger also touched the pointer this frame decides if
+    // the crosshair is drawn: a finger on a panel is visible itself, but an inspect's pointer belongs to another
+    // finger (or a long press under a popup) and needs the crosshair even though the frame has touch input.
+    if (m_gamepadUiPanelOpen)
     {
-        m_mobilePointerPosition = std::array<float, 2>{
-            m_frame.pointerX / static_cast<float>(screenWidth),
-            m_frame.pointerY / static_cast<float>(screenHeight)};
-        // A finger on a panel put the free cursor there; the stick carries on from that spot.
-        m_gamepad.setCursorPosition(m_frame.pointerX, m_frame.pointerY);
-    }
-    else if (m_gamepadUiPanelOpen)
-    {
-        // No finger this frame: a panel leaves the player a free cursor, and the right stick moves it in window
-        // pixels (GamepadInput). Nothing on the device draws that cursor, so the HUD does.
         float gamepadCursorX = 0.0f;
         float gamepadCursorY = 0.0f;
 
         if (m_gamepad.cursorPosition(gamepadCursorX, gamepadCursorY))
         {
-            m_frame.pointerX = gamepadCursorX;
-            m_frame.pointerY = gamepadCursorY;
-            m_frame.gamepadCursorVisible = true;
+            const bool inspectPointer = inspectModifierHeld || longPressInspectHeld;
+
+            if (hasMobilePointerInput && screenWidth > 0 && screenHeight > 0)
+            {
+                m_mobilePointerPosition = std::array<float, 2>{
+                    m_frame.pointerX / static_cast<float>(screenWidth),
+                    m_frame.pointerY / static_cast<float>(screenHeight)};
+                // A finger on a panel put the free cursor there; the stick carries on from that spot.
+                m_gamepad.setCursorPosition(m_frame.pointerX, m_frame.pointerY);
+            }
+            else
+            {
+                m_frame.pointerX = gamepadCursorX;
+                m_frame.pointerY = gamepadCursorY;
+            }
+
+            // Only a plain touch that put the pointer under the finger hides the crosshair. Inspect keeps it: its
+            // pointer is a second finger or a long press sitting under the inspect popup.
+            m_frame.gamepadCursorVisible = !hasMobilePointerInput || inspectPointer;
         }
+        else if (hasMobilePointerInput && screenWidth > 0 && screenHeight > 0)
+        {
+            m_mobilePointerPosition = std::array<float, 2>{
+                m_frame.pointerX / static_cast<float>(screenWidth),
+                m_frame.pointerY / static_cast<float>(screenHeight)};
+        }
+    }
+    else if (hasMobilePointerInput && screenWidth > 0 && screenHeight > 0)
+    {
+        m_mobilePointerPosition = std::array<float, 2>{
+            m_frame.pointerX / static_cast<float>(screenWidth),
+            m_frame.pointerY / static_cast<float>(screenHeight)};
     }
 #else
     static_cast<void>(mobileGameplayTouchControlsEnabled);

@@ -175,6 +175,10 @@ private:
     void pushWheelEvent(float delta) const;
     bool polledControlDown(Control control) const;
     void updateAnalogControl(Control control, float value);
+    // Re-bind controls that are still physically held when the [play]/[cursor] mode flips: press() resolves a target
+    // once at press time, so without this a hold crossing the mode change keeps pressing the old mode's target and
+    // the new mode's control looks dead.
+    void reconcileModeChange();
     bool slowCursorHeld() const;
     bool cursorModeNow() const;
     static SDL_Window *focusWindow();
@@ -185,6 +189,8 @@ private:
     bool m_enabled = true;
     // See setUiPanelOpen: the mobile stand-in for SDL's relative mouse mode.
     bool m_uiPanelOpen = false;
+    // The resolved [play]/[cursor] mode of the previous frame, to re-resolve held controls when it flips.
+    bool m_previousCursorMode = false;
     std::array<Target, ControlCount> m_playTargets = {};
     std::array<Target, ControlCount> m_cursorTargets = {};
     std::array<Target, ControlCount> m_layerTargets = {};
