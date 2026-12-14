@@ -28,6 +28,12 @@ jobs:
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: 8
     steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /usr/local/.ghcup /opt/ghc /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - name: Check out the full repository
         uses: actions/checkout@v7
         with:
@@ -70,7 +76,12 @@ jobs:
             -DSDL_PULSEAUDIO=OFF -DSDL_SNDIO=OFF -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_WAYLAND=OFF -DSDL_X11=OFF
 
       - name: Cook and verify every Android texture
-        run: tools/cook_android.sh
+        run: |
+          set -x
+          ulimit -c 0
+          date -u +'cook start: %FT%TZ'
+          tools/cook_android.sh
+          date -u +'cook done: %FT%TZ'
 
       - name: Show the changes
         run: |
