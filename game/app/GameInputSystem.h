@@ -98,6 +98,8 @@ private:
     std::array<bool, SDL_SCANCODE_COUNT> m_previousKeyboardHeld = {};
     // Keys held while gameplay input was blocked, ignored until released.
     std::array<bool, SDL_SCANCODE_COUNT> m_suppressKeyUntilReleased = {};
+    // Actions the pad holds directly (no keyboard key) while gameplay input was blocked, ignored until released.
+    std::array<bool, KeyboardActionCount> m_gamepadSuppressActionUntilReleased = {};
     // Left, middle and right button events not yet applied to a frame.
     std::array<std::deque<SDL_MouseButtonEvent>, 3> m_pendingMouseButtonEvents = {};
     // Mouse motion not yet applied to a frame, summed from motion events. SDL's own relative state also counts the

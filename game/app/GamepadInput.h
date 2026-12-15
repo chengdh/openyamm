@@ -79,6 +79,9 @@ public:
     void setCursorPosition(float x, float y);
 
     bool keyHeld(SDL_Scancode scancode) const;
+    // An action held directly by a pad button whose keyboard key is unbound (quest_book, battle_orders, ...), as the
+    // upstream gamepad does. GameInputSystem merges it into the frame's action states.
+    bool actionHeld(KeyboardAction action) const;
     // The D-pad directions pressed since the last frame ended: bit 0 up, 1 down, 2 left, 3 right. Screens use them for
     // moving between buttons and tabs, whatever the controls are bound to.
     uint8_t dpadPressedMask() const;
@@ -132,6 +135,7 @@ private:
     struct Resolved
     {
         TargetKind kind = TargetKind::None;
+        KeyboardAction action = KeyboardAction::Forward;
         SDL_Scancode scancode = SDL_SCANCODE_UNKNOWN;
     };
 
@@ -199,6 +203,8 @@ private:
     std::array<ControlState, ControlCount> m_controls = {};
     std::array<InputBinding, KeyboardActionCount> m_bindings = createDefaultKeyboardBindings();
     std::array<uint8_t, SDL_SCANCODE_COUNT> m_keyHeldCounts = {};
+    // An action held directly by a pad button with no keyboard key (see actionHeld).
+    std::array<uint8_t, KeyboardActionCount> m_actionHeldCounts = {};
     // The key's pushed press event has come back through the event queue (see keyHeld).
     std::array<bool, SDL_SCANCODE_COUNT> m_keyEventDown = {};
     // A press and its release came back in the same frame (a tap of the layer button): held for that frame still.

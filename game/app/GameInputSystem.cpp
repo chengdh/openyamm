@@ -563,6 +563,27 @@ void GameInputSystem::updateFromEngineInput(
         actionHeld[keyboardActionIndex(definition.action)] = held;
     }
 
+    // An action the pad holds directly without a keyboard key (quest_book, battle_orders, ...) counts as held, as the
+    // upstream gamepad does. Suppressed like held keys while gameplay input is blocked, until released.
+    for (size_t actionIndex = 0; actionIndex < KeyboardActionCount; ++actionIndex)
+    {
+        const bool gamepadActionHeld =
+            m_gamepad.actionHeld(static_cast<KeyboardAction>(actionIndex));
+
+        if (blockGameplayInput)
+        {
+            m_gamepadSuppressActionUntilReleased[actionIndex] = gamepadActionHeld;
+        }
+        else if (!gamepadActionHeld)
+        {
+            m_gamepadSuppressActionUntilReleased[actionIndex] = false;
+        }
+        else if (!m_gamepadSuppressActionUntilReleased[actionIndex])
+        {
+            actionHeld[actionIndex] = true;
+        }
+    }
+
 #if defined(__ANDROID__) || defined(OPENYAMM_IOS)
     const bool useMobileGameplayTouchControls = mobileGameplayTouchControlsEnabled && !blockGameplayInput;
     const bool useMobileJumpGesture = useMobileGameplayTouchControls && mobileJumpGestureEnabled;

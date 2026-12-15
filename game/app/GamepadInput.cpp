@@ -203,7 +203,8 @@ back = inventory
 # with a free cursor; a control not listed here keeps its [play] target
 [cursor]
 a = mouse_left
-b = mouse_right
+b = key:Escape
+x = mouse_right
 lt = slow_cursor
 # 删除：日志地图上的个人笔记、工作台/炼金台的槽位 / Delete: a personal note on the journal map, a bench's slots
 y = key:Delete
@@ -225,7 +226,7 @@ x = gather_loot
 y = yell
 lb = quick_load
 rb = quick_save
-lt = cursor_mode
+lt = quest_book
 rt = double_speed
 dpad_up = fly_up
 dpad_down = fly_down
@@ -234,11 +235,6 @@ dpad_right = always_run_toggle
 ls_click = auto_walk
 rs_click = center_view
 start = statistics
-# 整合版额外的快速施法栏位 1-4 / MMMerge extra quick spells
-ls_up = quick_spell_1
-ls_right = quick_spell_2
-ls_down = quick_spell_3
-ls_left = quick_spell_4
 )";
 } // namespace
 
@@ -837,7 +833,8 @@ GamepadInput::Resolved GamepadInput::resolveTarget(const Target &target) const
     {
         case TargetKind::Action:
         {
-            // The action's own PC binding, as the settings have it now.
+            // The action's own PC binding, as the settings have it now. An action with no keyboard key (quest_book,
+            // battle_orders, ...) is pressed directly, as the upstream gamepad does.
             const InputBinding &binding = m_bindings[keyboardActionIndex(target.action)];
 
             if (binding.kind == InputBindingKind::Keyboard && binding.scancode > SDL_SCANCODE_UNKNOWN
@@ -860,6 +857,11 @@ GamepadInput::Resolved GamepadInput::resolveTarget(const Target &target) const
             else if (binding.kind == InputBindingKind::MouseWheelDown)
             {
                 resolved.kind = TargetKind::WheelDown;
+            }
+            else
+            {
+                resolved.kind = TargetKind::Action;
+                resolved.action = target.action;
             }
 
             break;
@@ -958,6 +960,12 @@ void GamepadInput::apply(const Resolved &resolved, bool down)
 
     switch (resolved.kind)
     {
+        case TargetKind::Action:
+            // An action without a keyboard key (quest_book, battle_orders, ...): hold it directly, as the upstream
+            // gamepad does; the host reads it through actionHeld.
+            count(m_actionHeldCounts[keyboardActionIndex(resolved.action)]);
+            break;
+
         case TargetKind::Key:
             if (count(m_keyHeldCounts[resolved.scancode]))
             {
@@ -1318,6 +1326,11 @@ bool GamepadInput::keyHeld(SDL_Scancode scancode) const
     // the press count of the same Start a frame later and close again.
     return scancode > SDL_SCANCODE_UNKNOWN && scancode < SDL_SCANCODE_COUNT && m_keyEventDown[scancode]
         && (m_keyHeldCounts[scancode] != 0 || m_keyEventClearAtEnd[scancode]);
+}
+
+bool GamepadInput::actionHeld(KeyboardAction action) const
+{
+    return m_actionHeldCounts[keyboardActionIndex(action)] != 0;
 }
 
 bool GamepadInput::mouseButtonHeld(size_t buttonIndex) const
