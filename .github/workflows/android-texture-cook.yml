@@ -1,8 +1,11 @@
 # One-shot: refresh the Android cooked-texture overlay after a desktop-only model cook.
 # The desktop model commits (new creatures, pruning unreferenced textures) update assets_dev but not
 # assets_cooked/android, so the Packages workflow's Content packs (android) fails the profile-texture match.
-# This job runs the official tools/cook_android.sh in the full repo with the source-assets submodule and pushes the
-# resulting assets_cooked/android changes to a branch for review.
+#
+# A full tools/cook_android.sh cooks all 11,344 model textures; on a hosted runner (ETC2 at effort 80) that is tens of
+# hours and cannot finish inside a job. The creature rework commits added textures only for ten models, and none of
+# those textures is shared with another model, so cooking exactly those models with the official tools/cook_models.py
+# yields the same output a full cook would, and the stale names are removed by comparing with assets_dev's names.
 name: Cook Android textures
 
 on:
@@ -75,13 +78,53 @@ jobs:
             -DOPENYAMM_BUILD_TOOLS=ON -DSDL_ALSA=OFF -DSDL_JACK=OFF -DSDL_KMSDRM=OFF -DSDL_PIPEWIRE=OFF \
             -DSDL_PULSEAUDIO=OFF -DSDL_SNDIO=OFF -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_WAYLAND=OFF -DSDL_X11=OFF
 
-      - name: Cook and verify every Android texture
+      - name: Build the model texture cooker
+        run: cmake --build build --target openyamm_model_texture_cook --parallel 8
+
+      - name: Cook the MM6-MM8 creature-rework models for Android
         run: |
           set -x
-          ulimit -c 0
           date -u +'cook start: %FT%TZ'
-          tools/cook_android.sh
+          for model in \
+            worlds/mm6/models/mm6_bh.glb \
+            worlds/mm6/models/mm6_fgt.glb \
+            worlds/mm7/models/mm7_m190.glb \
+            worlds/mm7/models/mm7_m302.glb \
+            worlds/mm7/models/mm7_m342.glb \
+            worlds/mm7/models/mm7_m352.glb \
+            worlds/mm7/models/mm7_m406.glb \
+            worlds/mm7/models/mm7_m434.glb \
+            worlds/mm8/models/mm8_m560.glb \
+            worlds/mm8/models/mm8_wolf.glb; do
+            python3 tools/cook_models.py --profile android --only "$model"
+          done
           date -u +'cook done: %FT%TZ'
+
+      - name: Remove Android model textures the desktop cook no longer has
+        run: |
+          python3 - <<'PY'
+          import pathlib
+
+          dev = pathlib.Path("assets_dev")
+          overlay = pathlib.Path("assets_cooked/android")
+
+          def profiled(path):
+              return ((path.parent.name == "textures" and path.parent.parent.name in ("models", "view_model", "authored"))
+                      or path.parent.parent.name == "terrain_materials"
+                      or "rendering/sky" in path.parent.as_posix()
+                      or (path.parent.name == "icons_x2" and path.name.startswith(("obsidian_", "faces_"))))
+
+          keep = {path.relative_to(dev) for path in dev.rglob("*.oytex") if profiled(path)}
+          removed = 0
+          for path in overlay.rglob("*.oytex"):
+              if profiled(path) and path.relative_to(overlay) not in keep:
+                  path.unlink()
+                  removed += 1
+          print(f"Removed {removed} stale Android textures")
+          PY
+
+      - name: Verify the Android overlay against the desktop cook
+        run: python3 tools/cook_models.py --verify
 
       - name: Show the changes
         run: |
@@ -92,12 +135,12 @@ jobs:
         env:
           TARGET_BRANCH: ${{ inputs.target_branch }}
         run: |
-          if git diff --quiet -- assets_cooked/android; then
+          if [ -z "$(git status --porcelain -- assets_cooked/android)" ]; then
             echo "No Android texture changes: nothing to push."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add assets_cooked/android
-          git commit -m "Cook Android textures for the MM6-MM8 creature reworks"
+          git commit -m "Cook the Android textures of the MM6-MM8 creature reworks"
           git push origin "HEAD:${TARGET_BRANCH}"
