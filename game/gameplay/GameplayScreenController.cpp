@@ -16,6 +16,7 @@
 #include "game/rules/GameRules.h"
 #include "game/ui/GameplayHudOverlaySupport.h"
 #include "game/ui/GameplayHudOverlayRenderer.h"
+#include "game/ui/GameplayHudRenderer.h"
 #include "game/gameplay/GameplayScreenRuntime.h"
 #include "game/ui/GameplayJournalProgress.h"
 #include "game/ui/GameplayQuickItems.h"
@@ -1718,6 +1719,10 @@ void GameplayScreenController::renderSharedOverlays(
         GameplayPartyOverlayRenderer::renderReadableScrollOverlay(context, width, height);
     }
     recordStage(&GameplayUiOverlayFramePerformanceDiagnostics::readableScrollNanoseconds);
+
+    // The gamepad's free cursor goes above every panel it can point into, including the deferred shop inventory
+    // that renderStandardOverlays did not draw itself.
+    GameplayHudRenderer::renderGamepadCursor(context, width, height);
 
     finishDiagnostics();
 }

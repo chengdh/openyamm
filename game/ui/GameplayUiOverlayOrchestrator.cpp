@@ -256,8 +256,6 @@ void GameplayUiOverlayOrchestrator::renderStandardOverlays(
             GameplayPartyOverlayRenderer::renderItemInspectOverlay(overlayContext, width, height);
         }
         recordStage(&GameplayUiOverlayFramePerformanceDiagnostics::itemInspectNanoseconds);
-        // Above every panel it can point into, below nothing that takes no clicks.
-        GameplayHudRenderer::renderGamepadCursor(overlayContext, width, height);
         GameplayHudOverlaySupport::renderGameplayMouseLookOverlay(
             overlayContext,
             width,
